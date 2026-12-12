@@ -1,0 +1,10 @@
+# Lab 1 – dependencies (pin version sau khi cài thử)
+ultralytics
+grpcio
+grpcio-tools
+protobuf
+opencv-python-headless
+numpy
+python-dotenv
+pytest
+pytest-grpc

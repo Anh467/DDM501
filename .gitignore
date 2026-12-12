@@ -1,0 +1,77 @@
+# ============================================================
+# .gitignore dùng chung cho toàn bộ dự án lmops (đề tài 1 & 2, lab 1–4)
+# Áp dụng cho mọi folder con. Lab 1 và lab 3 có thêm .gitignore riêng (không bắt buộc).
+# ============================================================
+
+# ---------- Python ----------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+venv/
+.venv/
+env/
+
+# ---------- Bí mật / cấu hình cá nhân ----------
+# Không bao giờ commit API key. File mẫu .env.example vẫn được giữ lại.
+.env
+.env.*
+!.env.example
+
+# ---------- Model weights & artifact export ----------
+# Không đẩy file nặng lên git. Lưu trên Google Drive hoặc Git LFS, rồi ghi link trong README.
+*.pt
+*.engine
+*.onnx
+*.xml
+*.bin
+best_openvino_model/
+runs/
+models/*
+!**/models/.gitkeep
+
+# ---------- Dataset (ảnh & nhãn) ----------
+# Giữ lại cấu trúc thư mục nhờ .gitkeep, bỏ toàn bộ nội dung.
+**/data/train/images/*
+**/data/train/labels/*
+**/data/val/images/*
+**/data/val/labels/*
+!**/.gitkeep
+
+# ---------- Vector store & cache của app ----------
+chroma_db/
+.gradio/
+flagged/
+.cache/
+
+# ---------- Output benchmark / báo cáo ----------
+**/reports/*.tmp
+**/reports/*.log
+
+# ---------- Tài liệu khoá học & file nộp ----------
+# Mọi file PDF (đề bài, tài liệu, báo cáo xuất ra) đều không đưa lên git.
+# Lab 4 nộp PDF báo cáo: cần add bằng `git add -f` nếu muốn commit.
+labs/
+*.pdf
+*.zip
+*.xlsx
+
+# ---------- Media lớn ----------
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# ---------- IDE & hệ điều hành ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- Log & file tạm ----------
+*.log
+*.tmp

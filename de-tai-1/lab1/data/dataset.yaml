@@ -1,0 +1,9 @@
+# Cấu hình dataset cho YOLO26 (Task 2.2)
+# Thay names theo nhãn thật của nhóm (biển báo giao thông hoặc classes khác đã được GV duyệt).
+path: data
+train: train/images
+val: val/images
+
+names:
+  0: placeholder_class_0
+  1: placeholder_class_1

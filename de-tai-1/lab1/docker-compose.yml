@@ -1,0 +1,25 @@
+# Orchestration (Task 5.2): 2 service trong mạng bridge riêng "backend".
+# Chạy: docker compose up --build
+
+services:
+  inference:
+    build:
+      context: .
+      target: inference
+    ports:
+      - "50051:50051"
+    networks: [backend]
+
+  ingestion:
+    build:
+      context: .
+      target: ingestion
+    environment:
+      - INFERENCE_TARGET=inference:50051
+      - RTSP_URL=${RTSP_URL:-}
+    depends_on: [inference]
+    networks: [backend]
+
+networks:
+  backend:
+    driver: bridge

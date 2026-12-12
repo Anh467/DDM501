@@ -1,0 +1,22 @@
+# Lab 2 – giữ toàn bộ dependencies của Lab 1, thêm runtime tối ưu
+# Chỉ cài bindings của nền tảng đang dùng (GPU hoặc CPU).
+ultralytics
+grpcio
+grpcio-tools
+protobuf
+opencv-python-headless
+numpy
+python-dotenv
+pytest
+pytest-benchmark
+matplotlib
+
+# NVIDIA GPU
+# tensorrt
+
+# Intel CPU/GPU
+# openvino
+
+# Cross-platform
+onnx
+onnxruntime

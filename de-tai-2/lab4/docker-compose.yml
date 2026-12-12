@@ -1,0 +1,36 @@
+# Langfuse self-hosted (đề bài mục 3, Task 1.1). Dữ liệu nằm trong volume pgdata.
+# Chạy: docker compose up -d   |   Dừng: docker compose down
+# Đổi POSTGRES_PASSWORD và NEXTAUTH_SECRET trước khi nộp nếu muốn an toàn hơn (cập nhật cả DATABASE_URL).
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: langfuse-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: mysecurepassword
+      POSTGRES_DB: langfuse
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: langfuse-web
+    restart: always
+    depends_on:
+      - db
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:mysecurepassword@db:5432/langfuse
+      - NEXTAUTH_SECRET=my_super_secret_nextauth_key_at_least_32_characters_long
+      - NEXTAUTH_URL=http://localhost:3000
+      - TELEMETRY_ENABLED=false
+      - LANGFUSE_INIT_PROJECT_NAME=DDM501-Enterprise-Support
+      - LANGFUSE_ENABLE_SIGN_UP=true
+
+volumes:
+  pgdata:

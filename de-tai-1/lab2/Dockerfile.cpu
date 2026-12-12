@@ -1,0 +1,12 @@
+# Acceleration target cho CPU: OpenVINO + ONNX Runtime (Task 5.1, mục 4.5)
+# Build: docker build -f Dockerfile.cpu -t parking-inference-cpu .
+
+FROM python:3.10-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN python -m grpc_tools.protoc -I protos --python_out=. --grpc_python_out=. protos/detector.proto
+EXPOSE 50051
+CMD ["python", "-m", "inference_service.server_accelerated"]
