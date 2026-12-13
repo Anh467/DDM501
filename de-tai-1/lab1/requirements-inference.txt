@@ -1,0 +1,3 @@
+# Inference service: ingestion deps + Ultralytics YOLO26
+-r requirements-ingestion.txt
+ultralytics>=8.4.0

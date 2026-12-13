@@ -1,24 +1,76 @@
-# Orchestration (Task 5.2): 2 service trong mạng bridge riêng "backend".
-# Chạy: docker compose up --build
+# Orchestration (Task 5.2)
+#
+#   docker compose up --build        then open http://localhost:8080
+#
+# camera-1/2 (ffmpeg) --RTSP--> rtsp-server (MediaMTX) --RTSP--> ingestion
+#   ingestion --gRPC--> inference ; ingestion serves the annotated video on :8080
+# All services share the isolated "backend" bridge network; only the web UI
+# (8080) and the gRPC port (50051, for local testing) are published.
+
+x-camera: &camera
+  image: linuxserver/ffmpeg:latest
+  volumes:
+    - ./data/demo:/media:ro
+  depends_on: [rtsp-server]
+  restart: unless-stopped
+  networks: [backend]
 
 services:
+  rtsp-server:
+    image: bluenviron/mediamtx:latest
+    networks: [backend]
+    restart: unless-stopped
+
+  # Simulated IP cameras: loop the demo video as RTSP streams.
+  camera-1:
+    <<: *camera
+    command: >-
+      -re -stream_loop -1 -i /media/demo.mp4 -c:v libx264 -preset ultrafast
+      -tune zerolatency -f rtsp rtsp://rtsp-server:8554/cam1
+
+  camera-2:
+    <<: *camera
+    command: >-
+      -re -stream_loop -1 -ss 30 -i /media/demo.mp4 -c:v libx264 -preset ultrafast
+      -tune zerolatency -f rtsp rtsp://rtsp-server:8554/cam2
+
   inference:
     build:
       context: .
       target: inference
+    image: traffic-sign-inference:latest
+    environment:
+      - CONF_THRESHOLD=0.25
+      - GRPC_MAX_WORKERS=4
     ports:
       - "50051:50051"
     networks: [backend]
+    restart: unless-stopped
 
   ingestion:
     build:
       context: .
       target: ingestion
+    image: traffic-sign-ingestion:latest
     environment:
       - INFERENCE_TARGET=inference:50051
-      - RTSP_URL=${RTSP_URL:-}
-    depends_on: [inference]
+      - SOURCES=cam1=rtsp://rtsp-server:8554/cam1,cam2=rtsp://rtsp-server:8554/cam2
+      - TARGET_FPS=3
+      - FRAME_MAX_WIDTH=960
+      - JPEG_QUALITY=80
+      - UI_PORT=8080
+      - OUTPUT_DIR=/app/output
+    volumes:
+      - ./output:/app/output
+    ports:
+      - "8080:8080"
+    depends_on:
+      inference:
+        condition: service_healthy
+      rtsp-server:
+        condition: service_started
     networks: [backend]
+    restart: unless-stopped
 
 networks:
   backend:

@@ -1,29 +1,62 @@
-// Lab 1 – gRPC contract cho ObjectDetectionInference.
-// Sau khi sửa, compile bằng: python -m grpc_tools.protoc -I protos --python_out=. --grpc_python_out=. protos/detector.proto
+// gRPC contract of the ObjectDetectionInference service (Lab 1).
+//
+// Compile from the project root (generates protos/detector_pb2*.py):
+//   python -m grpc_tools.protoc -I . --python_out=. --pyi_out=. --grpc_python_out=. protos/detector.proto
 syntax = "proto3";
 
 package detector;
 
 service ObjectDetector {
-  // Nhận một frame (bytes ảnh đã nén JPEG), trả về danh sách detection.
+  // One encoded frame in, detections out.
   rpc Detect (FrameRequest) returns (DetectionResponse);
+
+  // Bidirectional stream for continuous camera feeds: one response per frame,
+  // in the same order, over a single HTTP/2 connection.
+  rpc DetectStream (stream FrameRequest) returns (stream DetectionResponse);
+
+  // Model metadata (weights, classes, input size) for clients and health checks.
+  rpc GetModelInfo (ModelInfoRequest) returns (ModelInfo);
 }
 
 message FrameRequest {
-  bytes image = 1;        // bytes JPEG/PNG
-  string camera_id = 2;   // mã camera nguồn
-  int64 timestamp_ms = 3; // thời điểm chụp frame
+  bytes image = 1;          // encoded image bytes (JPEG or PNG)
+  string camera_id = 2;     // source camera, echoed back in the response
+  int64 frame_id = 3;       // sequence number inside the camera stream
+  int64 timestamp_ms = 4;   // capture time (Unix epoch, milliseconds)
+  float conf_threshold = 5; // optional override, 0 = server default
+}
+
+message BoundingBox {
+  float x1 = 1;  // pixel coordinates in the received image
+  float y1 = 2;
+  float x2 = 3;
+  float y2 = 4;
 }
 
 message Detection {
-  string class_name = 1;
-  float confidence = 2;
-  float x1 = 3;  // toạ độ pixel
-  float y1 = 4;
-  float x2 = 5;
-  float y2 = 6;
+  int32 class_id = 1;
+  string class_name = 2;
+  float confidence = 3;
+  BoundingBox box = 4;
 }
 
 message DetectionResponse {
-  repeated Detection detections = 1;
+  string camera_id = 1;
+  int64 frame_id = 2;
+  int64 timestamp_ms = 3;
+  repeated Detection detections = 4;
+  int32 image_width = 5;
+  int32 image_height = 6;
+  float inference_ms = 7;   // model time on the server
+  string model_version = 8;
+}
+
+message ModelInfoRequest {}
+
+message ModelInfo {
+  string model_version = 1;
+  repeated string class_names = 2;
+  int32 input_size = 3;
+  float default_conf_threshold = 4;
+  string device = 5;
 }

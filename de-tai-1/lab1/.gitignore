@@ -1,14 +1,37 @@
 .env
 venv/
+.venv/
 __pycache__/
 *.pyc
-runs/
+.pytest_cache/
+.ruff_cache/
+output/
+*.zip
+
+# Dataset: images and labels are rebuilt with `python -m tools.prepare_gtsdb`
+datasets_raw/
 data/train/images/*
 data/train/labels/*
 data/val/images/*
 data/val/labels/*
+data/annotations/
+data/**/labels.cache
 !**/.gitkeep
+
+# Training: keep runs/train and runs/val (deliverable), drop the duplicate weights
+runs/train/weights/
+yolo26n.pt
+
+# Exported models (Lab 2)
 *.onnx
 *.engine
-*.xml
-*.bin
+*_openvino_model/
+
+# Deliverables that the root .gitignore excludes (*.pt, runs/, models/*, *.mp4)
+!models/
+!models/best.pt
+!models/metrics.json
+!runs/
+!runs/train/
+!runs/val/
+!data/demo/demo.mp4
