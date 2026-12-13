@@ -1,0 +1,15 @@
+venv/
+.venv/
+.git/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+datasets_raw/
+data/train/
+data/val/
+data/annotations/
+runs/
+output/
+notebooks/
+*.zip
+yolo26n.pt

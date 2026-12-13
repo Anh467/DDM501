@@ -1,10 +1,6 @@
-# Lab 1 – dependencies (pin version sau khi cài thử)
-ultralytics
-grpcio
-grpcio-tools
-protobuf
-opencv-python-headless
-numpy
-python-dotenv
-pytest
-pytest-grpc
+# Full development environment (training, both services, tests)
+-r requirements-inference.txt
+grpcio-tools==1.86.0
+grpcio-testing==1.86.0
+pytest>=8
+pytest-grpc>=0.8

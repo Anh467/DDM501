@@ -1,9 +1,12 @@
-# Cấu hình dataset cho YOLO26 (Task 2.2)
-# Thay names theo nhãn thật của nhóm (biển báo giao thông hoặc classes khác đã được GV duyệt).
-path: data
+# YOLO26 dataset configuration (Task 2.2)
+# Traffic signs from GTSDB, 43 sign types grouped into 4 super-categories.
+# Build the folders with: python -m tools.prepare_gtsdb
+# No `path:` key, so Ultralytics resolves the folders relative to this file (data/).
 train: train/images
 val: val/images
 
 names:
-  0: placeholder_class_0
-  1: placeholder_class_1
+  0: prohibitory   # red circle: speed limits, no overtaking, no entry...
+  1: danger        # red triangle: warnings (curve, children, road works...)
+  2: mandatory     # blue circle: turn right, keep left, roundabout...
+  3: other         # priority road, give way, stop, end-of-restriction signs
