@@ -31,7 +31,7 @@ services:
   camera-2:
     <<: *camera
     command: >-
-      -re -stream_loop -1 -ss 30 -i /media/demo.mp4 -c:v libx264 -preset ultrafast
+      -re -stream_loop -1 -f concat -safe 0 -i /media/cam2_playlist.txt -c:v libx264 -preset ultrafast
       -tune zerolatency -f rtsp rtsp://rtsp-server:8554/cam2
 
   inference:

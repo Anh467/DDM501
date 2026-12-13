@@ -1,0 +1,8 @@
+# camera-2: the demo video starting at 0:30 (then 0:00-0:30), so it differs from camera-1.
+# A concat playlist keeps timestamps increasing when ffmpeg loops it; "-ss" with
+# "-stream_loop" does not, and MediaMTX then drops the stream every minute.
+ffconcat version 1.0
+file 'demo.mp4'
+inpoint 30
+file 'demo.mp4'
+outpoint 30
