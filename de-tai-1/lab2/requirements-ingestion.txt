@@ -1,0 +1,6 @@
+# Stream ingestion service (no deep-learning dependencies)
+grpcio==1.86.0
+grpcio-health-checking==1.86.0
+protobuf>=7.35.1,<8
+opencv-python-headless>=4.10
+numpy>=1.26

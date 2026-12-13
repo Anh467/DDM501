@@ -102,7 +102,7 @@ de-tai-1/lab1/
 │   ├── best.pt                   # fine-tuned YOLO26n weights
 │   └── metrics.json              # final validation metrics
 ├── runs/train, runs/val          # Ultralytics logs, curves, confusion matrix
-├── notebooks/train_colab.ipynb   # the same training on a Colab GPU
+├── notebooks/train_kaggle.ipynb  # the same training on a Kaggle GPU (T4 x2 / P100)
 ├── docs/demo_ui.jpg              # screenshot of the web UI
 ├── tests/                        # pytest suite (gRPC + ingestion + model)
 ├── train_yolo26.py
@@ -166,10 +166,10 @@ python -m tools.prepare_gtsdb
 
 ```bash
 python train_yolo26.py                         # auto device: CUDA > Apple MPS > CPU
-python train_yolo26.py --device 0 --epochs 80  # e.g. on Colab
+python train_yolo26.py --device 0 --epochs 80  # e.g. on Kaggle
 ```
 
-Colab: open `notebooks/train_colab.ipynb` and pick a T4 GPU runtime.
+Kaggle: import `notebooks/train_kaggle.ipynb` (File → Import Notebook), set Accelerator = GPU T4 x2 and Internet = On, then Run All. Download `lab1_model.zip` from the Output panel.
 
 Outputs: `runs/train/` (`results.csv`, `results.png`, PR/F1 curves, confusion matrix,
 label statistics), `runs/val/` (final evaluation of `best.pt`), `models/best.pt` and

@@ -1,0 +1,89 @@
+[
+  {
+    "format": "pytorch",
+    "precision": "fp32",
+    "path": "models/best.pt",
+    "size_mb": 5.48,
+    "weights_mb": 5.48,
+    "mAP50": 0.969,
+    "mAP50-95": 0.8421
+  },
+  {
+    "format": "onnx",
+    "precision": "fp32",
+    "path": "models/best_fp32.onnx",
+    "size_mb": 10.67,
+    "weights_mb": 10.67,
+    "export_seconds": 4.2,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:33:56",
+    "mAP50": 0.969,
+    "mAP50-95": 0.8421
+  },
+  {
+    "format": "onnx",
+    "precision": "fp16",
+    "path": "models/best_fp16.onnx",
+    "size_mb": 5.89,
+    "weights_mb": 5.89,
+    "export_seconds": 3.2,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:34:20",
+    "mAP50": 0.969,
+    "mAP50-95": 0.84
+  },
+  {
+    "format": "onnx",
+    "precision": "int8",
+    "path": "models/best_int8.onnx",
+    "size_mb": 3.85,
+    "weights_mb": 3.85,
+    "export_seconds": 46.2,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:35:27",
+    "mAP50": 0.9647,
+    "mAP50-95": 0.8144
+  },
+  {
+    "format": "openvino",
+    "precision": "fp32",
+    "path": "models/best_fp32_openvino_model",
+    "size_mb": 9.97,
+    "weights_mb": 9.56,
+    "export_seconds": 3.2,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:35:45",
+    "mAP50": 0.9691,
+    "mAP50-95": 0.8384
+  },
+  {
+    "format": "openvino",
+    "precision": "fp16",
+    "path": "models/best_fp16_openvino_model",
+    "size_mb": 5.32,
+    "weights_mb": 4.78,
+    "export_seconds": 2.9,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:35:58",
+    "mAP50": 0.9691,
+    "mAP50-95": 0.8384
+  },
+  {
+    "format": "openvino",
+    "precision": "int8",
+    "path": "models/best_int8_openvino_model",
+    "size_mb": 3.27,
+    "weights_mb": 2.45,
+    "export_seconds": 51.8,
+    "imgsz": 960,
+    "max_batch": 16,
+    "exported_at": "2026-12-13 12:36:57",
+    "mAP50": 0.9679,
+    "mAP50-95": 0.8331
+  }
+]

@@ -1,12 +1,67 @@
-# Acceleration target cho CPU: OpenVINO + ONNX Runtime (Task 5.1, mục 4.5)
-# Build: docker build -f Dockerfile.cpu -t parking-inference-cpu .
+# syntax=docker/dockerfile:1
+# CPU acceleration target (Task 5.1, section 4.5): OpenVINO + ONNX Runtime.
+#
+#   docker build -f Dockerfile.cpu --target inference -t traffic-sign-inference-cpu .
+#   docker build -f Dockerfile.cpu --target ingestion -t traffic-sign-ingestion-batched .
+#
+# Works on x86_64 (Intel/AMD: OpenVINO uses AVX2/AVX-512/VNNI) and on arm64
+# (Apple Silicon via Docker Desktop, Graviton, Jetson CPU: OpenVINO ARM plugin).
 
-FROM python:3.10-slim
+ARG PYTHON_VERSION=3.11
+
+# ---------------------------------------------------------------- proto stage
+FROM python:${PYTHON_VERSION}-slim AS proto
+WORKDIR /build
+RUN pip install --no-cache-dir grpcio-tools==1.86.0
+COPY protos/detector.proto protos/detector.proto
+RUN python -m grpc_tools.protoc -I . --python_out=. --pyi_out=. --grpc_python_out=. \
+        protos/detector.proto
+
+# ----------------------------------------------------------------- base stage
+FROM python:${PYTHON_VERSION}-slim AS base
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 app
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY . .
-RUN python -m grpc_tools.protoc -I protos --python_out=. --grpc_python_out=. protos/detector.proto
+COPY requirements-ingestion.txt .
+RUN pip install -r requirements-ingestion.txt
+COPY protos/__init__.py protos/detector.proto protos/
+COPY --from=proto /build/protos/detector_pb2.py /build/protos/detector_pb2.pyi \
+     /build/protos/detector_pb2_grpc.py protos/
+
+# ------------------------------------------------------- CPU inference target
+FROM base AS inference
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+# CPU-only PyTorch (needed by Ultralytics for pre/post-processing), then the runtimes.
+RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+COPY requirements-inference-cpu.txt requirements-inference.txt ./
+RUN pip install -r requirements-inference-cpu.txt
+COPY inference_service/ inference_service/
+# Compiled models: OpenVINO IR folders, ONNX files and the PyTorch fallback.
+COPY models/ /app/models/
+ENV MODELS_DIR=/app/models \
+    MODEL_SELECT=priority \
+    MODEL_IMGSZ=960 \
+    MAX_BATCH_SIZE=16 \
+    GRPC_PORT=50051 \
+    GRPC_MAX_WORKERS=8 \
+    YOLO_CONFIG_DIR=/tmp/ultralytics
+USER app
 EXPOSE 50051
+HEALTHCHECK --interval=10s --timeout=5s --start-period=90s --retries=5 \
+    CMD ["python", "-m", "inference_service.healthcheck"]
 CMD ["python", "-m", "inference_service.server_accelerated"]
+
+# ------------------------------------------------- batched ingestion target
+FROM base AS ingestion
+COPY stream_ingestion/ stream_ingestion/
+COPY data/demo/demo.mp4 data/demo/demo.mp4
+RUN mkdir -p /app/output && chown app:app /app/output
+USER app
+EXPOSE 8080
+CMD ["python", "-m", "stream_ingestion.ingest_batched"]

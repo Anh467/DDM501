@@ -1,0 +1,28 @@
+description: Ultralytics YOLO26n model trained on /Users/baophangia/Documents/FSB/DDM501/DDM501/de-tai-1/lab1/data/dataset.yaml
+author: Ultralytics
+date: "2026-12-13T12:35:56.331265+07:00"
+version: "8.4.236"
+license: AGPL-3.0 License (https://ultralytics.com/license)
+docs: https://docs.ultralytics.com
+stride: 32
+task: detect
+head: Detect
+batch: 16
+imgsz:
+- 960
+- 960
+names:
+  0: prohibitory
+  1: danger
+  2: mandatory
+  3: other
+args:
+  data: null
+  batch: 16
+  fraction: 0.25
+  quantize: 16
+  nms: null
+  embed: null
+  dynamic: true
+channels: 3
+end2end: false

@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+# NVIDIA GPU acceleration target: TensorRT (+ ONNX Runtime CUDA fallback).
+#
+#   docker build -f Dockerfile.gpu -t traffic-sign-inference-gpu .
+#   docker run --gpus all -p 50051:50051 -v $PWD/models:/app/models traffic-sign-inference-gpu
+#
+# Requirements on the host: NVIDIA driver >= 550 and the NVIDIA Container Toolkit.
+# A TensorRT engine is tied to the GPU model and TensorRT version that built it,
+# so the entrypoint builds models/best_fp16.engine on first start if it is missing.
+# Not tested on the team laptop (Apple M1 Pro, no CUDA); see README "GPU target".
+
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
+    DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY requirements-ingestion.txt requirements-inference.txt ./
+RUN pip install -r requirements-inference.txt \
+    && pip install "tensorrt-cu12>=10" "onnxruntime-gpu>=1.20" onnx onnxslim grpcio-tools==1.86.0
+COPY protos/ protos/
+RUN python -m grpc_tools.protoc -I . --python_out=. --pyi_out=. --grpc_python_out=. \
+        protos/detector.proto
+COPY inference_service/ inference_service/
+COPY export_accelerated.py docker/entrypoint-gpu.sh ./
+COPY models/best.pt models/best.pt
+ENV MODELS_DIR=/app/models MODEL_SELECT=priority MODEL_IMGSZ=960 MAX_BATCH_SIZE=16 \
+    GRPC_PORT=50051 GRPC_MAX_WORKERS=8
+EXPOSE 50051
+HEALTHCHECK --interval=10s --timeout=5s --start-period=600s --retries=5 \
+    CMD ["python", "-m", "inference_service.healthcheck"]
+ENTRYPOINT ["bash", "entrypoint-gpu.sh"]

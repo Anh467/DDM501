@@ -1,0 +1,25 @@
+.env
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+output/
+*.zip
+yolo26n.pt
+models/export.log
+
+# TensorRT engines are tied to one GPU + TensorRT version: rebuild, don't commit
+*.engine
+
+# Deliverables that the root .gitignore excludes (*.pt, *.onnx, *.xml, *.bin, models/*, *.mp4)
+!models/
+!models/best.pt
+!models/metrics.json
+!models/export_log.json
+!models/best_*.onnx
+!models/best_*_openvino_model/
+!models/best_*_openvino_model/*.xml
+!models/best_*_openvino_model/*.bin
+!data/demo/demo.mp4
