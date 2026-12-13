@@ -1,46 +1,104 @@
-// Lab 2 – gRPC contract dạng batch. Thay thế bản protos/detector.proto của Lab 1.
-// Compile: python -m grpc_tools.protoc -I protos --python_out=. --grpc_python_out=. protos/detector.proto
+// gRPC contract of the batched ObjectDetectionInference service (Lab 2).
+// Backward compatible with Lab 1: Detect, DetectStream and GetModelInfo are unchanged,
+// DetectBatch is new.
+//
+// Compile from the project root:
+//   python -m grpc_tools.protoc -I . --python_out=. --pyi_out=. --grpc_python_out=. protos/detector.proto
 syntax = "proto3";
 
 package detector;
 
 service ObjectDetector {
-  // Giữ Detect cho frame đơn (tương thích Lab 1).
+  // One frame in, detections out (Lab 1).
   rpc Detect (FrameRequest) returns (DetectionResponse);
-  // Batch: nhiều frame từ nhiều camera trong một request.
+
+  // Bidirectional stream of single frames (Lab 1).
+  rpc DetectStream (stream FrameRequest) returns (stream DetectionResponse);
+
+  // Many frames (usually from different cameras) in one request; they run through
+  // the model as ONE tensor of shape (N, 3, H, W). Results keep the request order.
+  // A bad frame does not fail the batch: its FrameResult carries the error.
   rpc DetectBatch (BatchRequest) returns (BatchResponse);
+
+  // Model metadata: runtime, precision, classes, input and batch size.
+  rpc GetModelInfo (ModelInfoRequest) returns (ModelInfo);
 }
 
 message FrameRequest {
-  bytes image = 1;
+  bytes image = 1;          // encoded image bytes (JPEG or PNG)
   string camera_id = 2;
-  int64 timestamp_ms = 3;
+  int64 frame_id = 3;
+  int64 timestamp_ms = 4;   // capture time (Unix epoch, ms)
+  float conf_threshold = 5; // optional override, 0 = server default
 }
 
 message BatchRequest {
-  repeated FrameRequest frames = 1;
+  repeated FrameRequest frames = 1;  // 1..max_batch_size frames
+  string batch_id = 2;               // client-side id, echoed back
+  float conf_threshold = 3;          // optional override for the whole batch
+}
+
+message BoundingBox {
+  float x1 = 1;
+  float y1 = 2;
+  float x2 = 3;
+  float y2 = 4;
 }
 
 message Detection {
-  string class_name = 1;
-  float confidence = 2;
-  float x1 = 3;
-  float y1 = 4;
-  float x2 = 5;
-  float y2 = 6;
+  int32 class_id = 1;
+  string class_name = 2;
+  float confidence = 3;
+  BoundingBox box = 4;
 }
 
 message DetectionResponse {
-  repeated Detection detections = 1;
+  string camera_id = 1;
+  int64 frame_id = 2;
+  int64 timestamp_ms = 3;
+  repeated Detection detections = 4;
+  int32 image_width = 5;
+  int32 image_height = 6;
+  float inference_ms = 7;
+  string model_version = 8;
+}
+
+// Per-frame outcome inside a batch.
+enum FrameStatus {
+  FRAME_OK = 0;
+  FRAME_INVALID = 1;   // empty, corrupted or wrong-size image
 }
 
 message FrameResult {
   string camera_id = 1;
-  int64 timestamp_ms = 2;
-  repeated Detection detections = 3;
-  string error = 4;  // rỗng nếu frame xử lý thành công
+  int64 frame_id = 2;
+  int64 timestamp_ms = 3;
+  FrameStatus status = 4;
+  string error = 5;                  // empty when status == FRAME_OK
+  repeated Detection detections = 6;
+  int32 image_width = 7;
+  int32 image_height = 8;
 }
 
 message BatchResponse {
-  repeated FrameResult results = 1;
+  string batch_id = 1;
+  repeated FrameResult results = 2;  // same length and order as the request
+  int32 batch_size = 3;              // frames that went through the model
+  float inference_ms = 4;            // model time for the whole batch
+  float preprocess_ms = 5;           // decoding + validation time
+  string model_version = 6;
+}
+
+message ModelInfoRequest {}
+
+message ModelInfo {
+  string model_version = 1;
+  repeated string class_names = 2;
+  int32 input_size = 3;
+  float default_conf_threshold = 4;
+  string device = 5;
+  string runtime = 6;       // pytorch | onnxruntime | openvino | tensorrt
+  string precision = 7;     // fp32 | fp16 | int8
+  int32 max_batch_size = 8;
+  string weights_path = 9;
 }

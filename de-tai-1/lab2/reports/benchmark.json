@@ -1,0 +1,460 @@
+{
+  "machine": "macOS-27.2-arm64-arm-64bit \u00b7 arm",
+  "model": [
+    {
+      "runtime": "openvino",
+      "precision": "int8",
+      "model": "best_int8_openvino_model",
+      "batch": 1,
+      "p50_ms": 30.8,
+      "p95_ms": 37.0,
+      "mean_ms": 31.9,
+      "per_frame_ms": 30.8,
+      "fps": 32.5
+    },
+    {
+      "runtime": "openvino",
+      "precision": "int8",
+      "model": "best_int8_openvino_model",
+      "batch": 2,
+      "p50_ms": 58.2,
+      "p95_ms": 80.8,
+      "mean_ms": 60.3,
+      "per_frame_ms": 29.1,
+      "fps": 34.4
+    },
+    {
+      "runtime": "openvino",
+      "precision": "int8",
+      "model": "best_int8_openvino_model",
+      "batch": 4,
+      "p50_ms": 108.6,
+      "p95_ms": 123.9,
+      "mean_ms": 111.2,
+      "per_frame_ms": 27.1,
+      "fps": 36.8
+    },
+    {
+      "runtime": "openvino",
+      "precision": "int8",
+      "model": "best_int8_openvino_model",
+      "batch": 8,
+      "p50_ms": 213.6,
+      "p95_ms": 281.0,
+      "mean_ms": 229.4,
+      "per_frame_ms": 26.7,
+      "fps": 37.5
+    },
+    {
+      "runtime": "openvino",
+      "precision": "int8",
+      "model": "best_int8_openvino_model",
+      "batch": 16,
+      "p50_ms": 417.5,
+      "p95_ms": 528.1,
+      "mean_ms": 440.3,
+      "per_frame_ms": 26.1,
+      "fps": 38.3
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp16",
+      "model": "best_fp16_openvino_model",
+      "batch": 1,
+      "p50_ms": 19.7,
+      "p95_ms": 36.8,
+      "mean_ms": 21.7,
+      "per_frame_ms": 19.7,
+      "fps": 50.8
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp16",
+      "model": "best_fp16_openvino_model",
+      "batch": 2,
+      "p50_ms": 35.8,
+      "p95_ms": 47.5,
+      "mean_ms": 38.4,
+      "per_frame_ms": 17.9,
+      "fps": 55.9
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp16",
+      "model": "best_fp16_openvino_model",
+      "batch": 4,
+      "p50_ms": 68.4,
+      "p95_ms": 73.5,
+      "mean_ms": 68.8,
+      "per_frame_ms": 17.1,
+      "fps": 58.5
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp16",
+      "model": "best_fp16_openvino_model",
+      "batch": 8,
+      "p50_ms": 134.7,
+      "p95_ms": 163.6,
+      "mean_ms": 139.2,
+      "per_frame_ms": 16.8,
+      "fps": 59.4
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp16",
+      "model": "best_fp16_openvino_model",
+      "batch": 16,
+      "p50_ms": 265.2,
+      "p95_ms": 310.2,
+      "mean_ms": 272.8,
+      "per_frame_ms": 16.6,
+      "fps": 60.3
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp32",
+      "model": "best_fp32_openvino_model",
+      "batch": 1,
+      "p50_ms": 23.1,
+      "p95_ms": 44.2,
+      "mean_ms": 27.0,
+      "per_frame_ms": 23.1,
+      "fps": 43.3
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp32",
+      "model": "best_fp32_openvino_model",
+      "batch": 2,
+      "p50_ms": 39.4,
+      "p95_ms": 44.9,
+      "mean_ms": 39.8,
+      "per_frame_ms": 19.7,
+      "fps": 50.8
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp32",
+      "model": "best_fp32_openvino_model",
+      "batch": 4,
+      "p50_ms": 68.9,
+      "p95_ms": 77.1,
+      "mean_ms": 69.7,
+      "per_frame_ms": 17.2,
+      "fps": 58.1
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp32",
+      "model": "best_fp32_openvino_model",
+      "batch": 8,
+      "p50_ms": 146.2,
+      "p95_ms": 184.0,
+      "mean_ms": 151.4,
+      "per_frame_ms": 18.3,
+      "fps": 54.7
+    },
+    {
+      "runtime": "openvino",
+      "precision": "fp32",
+      "model": "best_fp32_openvino_model",
+      "batch": 16,
+      "p50_ms": 257.7,
+      "p95_ms": 287.1,
+      "mean_ms": 261.8,
+      "per_frame_ms": 16.1,
+      "fps": 62.1
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "int8",
+      "model": "best_int8.onnx",
+      "batch": 1,
+      "p50_ms": 33.9,
+      "p95_ms": 85.1,
+      "mean_ms": 41.6,
+      "per_frame_ms": 33.9,
+      "fps": 29.5
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "int8",
+      "model": "best_int8.onnx",
+      "batch": 2,
+      "p50_ms": 65.7,
+      "p95_ms": 108.0,
+      "mean_ms": 70.8,
+      "per_frame_ms": 32.9,
+      "fps": 30.4
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "int8",
+      "model": "best_int8.onnx",
+      "batch": 4,
+      "p50_ms": 153.9,
+      "p95_ms": 222.8,
+      "mean_ms": 165.7,
+      "per_frame_ms": 38.5,
+      "fps": 26.0
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "int8",
+      "model": "best_int8.onnx",
+      "batch": 8,
+      "p50_ms": 274.4,
+      "p95_ms": 354.2,
+      "mean_ms": 277.8,
+      "per_frame_ms": 34.3,
+      "fps": 29.2
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "int8",
+      "model": "best_int8.onnx",
+      "batch": 16,
+      "p50_ms": 520.2,
+      "p95_ms": 607.3,
+      "mean_ms": 534.6,
+      "per_frame_ms": 32.5,
+      "fps": 30.8
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp32",
+      "model": "best_fp32.onnx",
+      "batch": 1,
+      "p50_ms": 52.3,
+      "p95_ms": 63.8,
+      "mean_ms": 53.8,
+      "per_frame_ms": 52.3,
+      "fps": 19.1
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp32",
+      "model": "best_fp32.onnx",
+      "batch": 2,
+      "p50_ms": 174.1,
+      "p95_ms": 212.0,
+      "mean_ms": 180.4,
+      "per_frame_ms": 87.0,
+      "fps": 11.5
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp32",
+      "model": "best_fp32.onnx",
+      "batch": 4,
+      "p50_ms": 260.1,
+      "p95_ms": 293.9,
+      "mean_ms": 253.1,
+      "per_frame_ms": 65.0,
+      "fps": 15.4
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp32",
+      "model": "best_fp32.onnx",
+      "batch": 8,
+      "p50_ms": 425.1,
+      "p95_ms": 560.9,
+      "mean_ms": 445.5,
+      "per_frame_ms": 53.1,
+      "fps": 18.8
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp32",
+      "model": "best_fp32.onnx",
+      "batch": 16,
+      "p50_ms": 576.2,
+      "p95_ms": 698.5,
+      "mean_ms": 587.1,
+      "per_frame_ms": 36.0,
+      "fps": 27.8
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp16",
+      "model": "best_fp16.onnx",
+      "batch": 1,
+      "p50_ms": 53.5,
+      "p95_ms": 71.9,
+      "mean_ms": 55.4,
+      "per_frame_ms": 53.5,
+      "fps": 18.7
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp16",
+      "model": "best_fp16.onnx",
+      "batch": 2,
+      "p50_ms": 197.0,
+      "p95_ms": 242.9,
+      "mean_ms": 204.7,
+      "per_frame_ms": 98.5,
+      "fps": 10.2
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp16",
+      "model": "best_fp16.onnx",
+      "batch": 4,
+      "p50_ms": 280.7,
+      "p95_ms": 371.3,
+      "mean_ms": 297.3,
+      "per_frame_ms": 70.2,
+      "fps": 14.3
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp16",
+      "model": "best_fp16.onnx",
+      "batch": 8,
+      "p50_ms": 427.4,
+      "p95_ms": 472.1,
+      "mean_ms": 427.4,
+      "per_frame_ms": 53.4,
+      "fps": 18.7
+    },
+    {
+      "runtime": "onnxruntime",
+      "precision": "fp16",
+      "model": "best_fp16.onnx",
+      "batch": 16,
+      "p50_ms": 694.7,
+      "p95_ms": 878.8,
+      "mean_ms": 713.3,
+      "per_frame_ms": 43.4,
+      "fps": 23.0
+    },
+    {
+      "runtime": "pytorch",
+      "precision": "fp32",
+      "model": "best.pt",
+      "batch": 1,
+      "p50_ms": 55.1,
+      "p95_ms": 58.8,
+      "mean_ms": 56.2,
+      "per_frame_ms": 55.1,
+      "fps": 18.1
+    },
+    {
+      "runtime": "pytorch",
+      "precision": "fp32",
+      "model": "best.pt",
+      "batch": 2,
+      "p50_ms": 95.8,
+      "p95_ms": 106.6,
+      "mean_ms": 97.0,
+      "per_frame_ms": 47.9,
+      "fps": 20.9
+    },
+    {
+      "runtime": "pytorch",
+      "precision": "fp32",
+      "model": "best.pt",
+      "batch": 4,
+      "p50_ms": 141.4,
+      "p95_ms": 164.0,
+      "mean_ms": 145.0,
+      "per_frame_ms": 35.4,
+      "fps": 28.3
+    },
+    {
+      "runtime": "pytorch",
+      "precision": "fp32",
+      "model": "best.pt",
+      "batch": 8,
+      "p50_ms": 289.7,
+      "p95_ms": 331.6,
+      "mean_ms": 293.1,
+      "per_frame_ms": 36.2,
+      "fps": 27.6
+    },
+    {
+      "runtime": "pytorch",
+      "precision": "fp32",
+      "model": "best.pt",
+      "batch": 16,
+      "p50_ms": 534.5,
+      "p95_ms": 568.5,
+      "mean_ms": 537.6,
+      "per_frame_ms": 33.4,
+      "fps": 29.9
+    }
+  ],
+  "grpc": [
+    {
+      "model": "best_fp16_openvino_model",
+      "batch": 1,
+      "batch_p50_ms": 21.9,
+      "batch_p95_ms": 32.1,
+      "batch_fps": 45.7,
+      "single_calls_p50_ms": 23.5,
+      "single_calls_fps": 42.6
+    },
+    {
+      "model": "best_fp16_openvino_model",
+      "batch": 2,
+      "batch_p50_ms": 38.3,
+      "batch_p95_ms": 42.9,
+      "batch_fps": 52.2,
+      "single_calls_p50_ms": 46.7,
+      "single_calls_fps": 42.8
+    },
+    {
+      "model": "best_fp16_openvino_model",
+      "batch": 4,
+      "batch_p50_ms": 69.8,
+      "batch_p95_ms": 93.0,
+      "batch_fps": 57.3,
+      "single_calls_p50_ms": 85.0,
+      "single_calls_fps": 47.1
+    },
+    {
+      "model": "best_fp16_openvino_model",
+      "batch": 8,
+      "batch_p50_ms": 150.0,
+      "batch_p95_ms": 186.3,
+      "batch_fps": 53.3,
+      "single_calls_p50_ms": 175.5,
+      "single_calls_fps": 45.6
+    },
+    {
+      "model": "best_fp16_openvino_model",
+      "batch": 16,
+      "batch_p50_ms": 272.8,
+      "batch_p95_ms": 324.6,
+      "batch_fps": 58.7,
+      "single_calls_p50_ms": 345.9,
+      "single_calls_fps": 46.3
+    }
+  ],
+  "pipeline": [
+    {
+      "model": "best_fp16_openvino_model",
+      "cameras": 8,
+      "batch_size": 1,
+      "throughput_fps": 41.52,
+      "avg_batch_size": 1.0,
+      "frame_latency_p50_ms": 179.7,
+      "frame_latency_p95_ms": 229.7,
+      "dropped_frames": 694
+    },
+    {
+      "model": "best_fp16_openvino_model",
+      "cameras": 8,
+      "batch_size": 8,
+      "throughput_fps": 54.45,
+      "avg_batch_size": 7.95,
+      "frame_latency_p50_ms": 300.1,
+      "frame_latency_p95_ms": 350.3,
+      "dropped_frames": 425
+    }
+  ],
+  "selected_model": "best_fp16_openvino_model"
+}

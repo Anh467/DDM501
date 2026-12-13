@@ -1,0 +1,70 @@
+# Lab 2 stack: batched CPU inference + 8-camera batched ingestion.
+#
+#   docker compose up --build        then open http://localhost:8080
+#
+# The inference service picks the fastest compiled model it can run
+# (OpenVINO FP16 on CPU); ingestion simulates 8 cameras from data/demo/demo.mp4,
+# buffers their frames and sends them as DetectBatch requests.
+
+services:
+  inference:
+    build:
+      context: .
+      dockerfile: Dockerfile.cpu
+      target: inference
+    image: traffic-sign-inference-cpu:latest
+    environment:
+      - MODEL_SELECT=priority      # or "benchmark" to time every model at start-up
+      - MAX_BATCH_SIZE=16
+      - CONF_THRESHOLD=0.25
+    ports:
+      - "50051:50051"
+    networks: [backend]
+    restart: unless-stopped
+
+  ingestion:
+    build:
+      context: .
+      dockerfile: Dockerfile.cpu
+      target: ingestion
+    image: traffic-sign-ingestion-batched:latest
+    environment:
+      - INFERENCE_TARGET=inference:50051
+      - NUM_CAMERAS=8
+      - VIRTUAL_VIDEO=data/demo/demo.mp4
+      - BATCH_SIZE=8
+      - MAX_WAIT_MS=50
+      - TARGET_FPS=5
+      - UI_PORT=8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      inference:
+        condition: service_healthy
+    networks: [backend]
+    restart: unless-stopped
+
+  # Optional: NVIDIA GPU server (needs the NVIDIA Container Toolkit).
+  #   docker compose --profile gpu up inference-gpu
+  inference-gpu:
+    profiles: [gpu]
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu
+    image: traffic-sign-inference-gpu:latest
+    volumes:
+      - ./models:/app/models
+    ports:
+      - "50052:50051"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks: [backend]
+
+networks:
+  backend:
+    driver: bridge

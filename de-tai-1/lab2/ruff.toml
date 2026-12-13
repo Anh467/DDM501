@@ -1,0 +1,15 @@
+line-length = 100
+extend-exclude = ["protos/detector_pb2*", "venv"]
+target-version = "py310"
+
+[lint]
+select = ["E", "W", "F", "I", "N", "B", "D", "UP"]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.per-file-ignores]
+"protos/detector_pb2*.py" = ["ALL"]
+
+[format]
+exclude = ["protos/detector_pb2*"]
