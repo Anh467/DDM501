@@ -427,6 +427,7 @@ class BatchedPipeline:
             self.stats,
             output_dir=config.output_dir,
             ui_port=config.ui_port,
+            ui_subtitle="Lab 2 · compiled YOLO26n · client-side batching · DetectBatch gRPC",
         )
 
     def run(self) -> dict[str, Any]:

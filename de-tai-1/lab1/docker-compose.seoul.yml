@@ -1,0 +1,22 @@
+# Optional override: the two cameras play a real night drive (Seoul) instead of the GTSDB demo.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.seoul.yml up -d
+#
+# data/demo/seoul.mp4 is NOT in the repository (third-party YouTube footage, used
+# only for the live class demo). Without it, use the normal docker-compose.yml.
+
+services:
+  camera-1:
+    command: >-
+      -re -stream_loop -1 -i /media/seoul.mp4 -c:v libx264 -preset ultrafast
+      -tune zerolatency -f rtsp rtsp://rtsp-server:8554/cam1
+
+  camera-2:
+    command: >-
+      -re -stream_loop -1 -f concat -safe 0 -i /media/seoul_cam2_playlist.txt -c:v libx264
+      -preset ultrafast -tune zerolatency -f rtsp rtsp://rtsp-server:8554/cam2
+
+  # Night footage from another country: ignore low-confidence guesses.
+  inference:
+    environment:
+      - CONF_THRESHOLD=0.4

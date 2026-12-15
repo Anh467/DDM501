@@ -46,7 +46,7 @@ flowchart LR
         S[gRPC server<br/>ObjectDetector]
         M[YOLO26n best.pt<br/>NMS-free]
     end
-    UI[Web UI :8080<br/>MJPEG]
+    UI[Live dashboard :8080<br/>JPEG / MJPEG]
     MP4[(output/*.mp4)]
 
     C1 & C2 & C3 --> R --> Q1 --> P
@@ -73,6 +73,9 @@ camera-2 (ffmpeg) ─┴─RTSP─► rtsp-server (MediaMTX) ─RTSP─► inges
 ```
 
 Two ffmpeg containers loop `data/demo/demo.mp4` as RTSP streams to simulate IP cameras.
+GTSDB only has still photos, so `tools/make_demo_video.py` animates 50 validation photos
+(never seen in training) with a slow zoom/pan towards the signs and cross-fades, at 20 fps.
+The result is a smooth 125 s loop.
 All services share the isolated `backend` bridge network.
 
 ## 2. Project structure
@@ -88,7 +91,8 @@ de-tai-1/lab1/
 │   └── healthcheck.py            # Docker HEALTHCHECK probe
 ├── stream_ingestion/
 │   ├── ingest.py                 # receivers, queues, gRPC worker, pipeline, CLI
-│   └── render.py                 # renderer thread, MJPEG web UI
+│   ├── render.py                 # renderer thread, web dashboard server
+│   └── ui.html                   # live dashboard (cameras, KPIs, pipeline, detection log)
 ├── tools/
 │   ├── prepare_gtsdb.py          # GTSDB -> COCO JSON -> YOLO labels
 │   ├── coco_to_yolo.py           # COCO -> YOLO converter (for team-labelled data)
@@ -97,7 +101,7 @@ de-tai-1/lab1/
 │   ├── dataset.yaml              # YOLO dataset config (4 classes)
 │   ├── train/{images,labels}     # 600 frames (generated, not committed)
 │   ├── val/{images,labels}       # 300 frames (generated, not committed)
-│   └── demo/demo.mp4             # 60-frame demo video for the RTSP simulator
+│   └── demo/demo.mp4             # 125 s animated demo video for the RTSP simulator
 ├── models/
 │   ├── best.pt                   # fine-tuned YOLO26n weights
 │   └── metrics.json              # final validation metrics

@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic Sign Detection · Live</title>
+<style>
+  :root {
+    --bg: #070b16; --panel: #0e1526; --panel-2: #121b30; --line: #1e2a45;
+    --text: #e6ebf5; --muted: #8592ad; --faint: #5b6886;
+    --accent: #38bdf8; --accent-2: #818cf8; --ok: #22c55e; --warn: #f59e0b; --bad: #ef4444;
+    --prohibitory: #ef4444; --danger: #f59e0b; --mandatory: #3b82f6; --other: #22c55e;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  body { background:
+      radial-gradient(1200px 600px at 10% -10%, rgba(56,189,248,.10), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(129,140,248,.10), transparent 60%), var(--bg);
+    min-height: 100vh; }
+  .wrap { max-width: 1680px; margin: 0 auto; padding: 22px 28px 40px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* header */
+  header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
+  .logo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 8px 24px rgba(56,189,248,.25); }
+  .logo svg { width: 26px; height: 26px; }
+  h1 { margin: 0; font-size: 21px; letter-spacing: -.01em; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px;
+    border: 1px solid var(--line); border-radius: 999px; background: rgba(14,21,38,.7);
+    color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  .pill b { color: var(--text); font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+    box-shadow: 0 0 0 0 rgba(34,197,94,.6); animation: pulse 1.6s infinite; }
+  .dot.off { background: var(--bad); animation: none; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(34,197,94,.55); }
+    70% { box-shadow: 0 0 0 9px rgba(34,197,94,0); } 100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); } }
+
+  /* KPI tiles */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;
+    margin-bottom: 16px; }
+  .kpi { background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .kpi .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase;
+    letter-spacing: .07em; font-weight: 600; }
+  .kpi .value { font-size: 26px; font-weight: 700; margin-top: 4px; letter-spacing: -.02em; }
+  .kpi .value small { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 3px; }
+  .kpi .hint { color: var(--faint); font-size: 12px; margin-top: 2px; }
+
+  /* pipeline strip */
+  .pipeline { display: flex; align-items: stretch; gap: 0; background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin-bottom: 18px;
+    overflow-x: auto; }
+  .stage { flex: 1; min-width: 150px; padding: 8px 12px; border-radius: 10px; }
+  .stage .t { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em;
+    font-weight: 600; }
+  .stage .n { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .stage .d { font-size: 12px; color: var(--faint); }
+  .arrow { display: grid; place-items: center; color: var(--faint); padding: 0 2px; }
+  .arrow svg { width: 22px; height: 22px; }
+
+  /* layout */
+  .main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; }
+  @media (max-width: 1150px) { .main { grid-template-columns: 1fr; } }
+  .section-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; }
+  .section-title h2 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .01em; }
+  .section-title span { color: var(--faint); font-size: 12.5px; }
+
+  /* camera grid */
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+  .cam { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; transition: border-color .2s, transform .2s; cursor: zoom-in; }
+  .cam:hover { border-color: #2f4170; transform: translateY(-1px); }
+  .cam.stale { border-color: rgba(245,158,11,.55); }
+  .screen { position: relative; aspect-ratio: 960 / 564; background: #02040a; }
+  .screen img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+    opacity: 0; transition: opacity var(--fade, 200ms) linear, filter .3s; }
+  .screen img.show { opacity: 1; }
+  .cam.stale .screen img { filter: grayscale(1) brightness(.45); }
+  .badge { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; z-index: 3; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 8px;
+    font-size: 12px; font-weight: 600; background: rgba(2,4,10,.72); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,255,255,.08); }
+  .tag.live { color: #fecaca; }
+  .tag.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--bad);
+    animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .tag.off { display: none; color: #fde68a; }
+  .cam.stale .tag.live { display: none; }
+  .cam.stale .tag.off { display: inline-flex; }
+  .metrics { position: absolute; bottom: 10px; right: 10px; display: flex; gap: 6px; z-index: 3; }
+  .lost { position: absolute; inset: 0; z-index: 4; display: none; place-items: center; text-align: center;
+    color: #fde68a; font-weight: 600; letter-spacing: .02em; }
+  .lost .spin { width: 34px; height: 34px; border: 3px solid rgba(253,230,138,.25);
+    border-top-color: #fde68a; border-radius: 50%; margin: 0 auto 10px; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .lost small { display: block; color: #d6c58f; font-weight: 500; margin-top: 4px; }
+  .cam.stale .lost { display: grid; }
+  .foot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; height: 50px; }
+  .chips { display: flex; gap: 6px; flex-wrap: nowrap; flex: 1; overflow: hidden; min-width: 0; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid; }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; }
+  .chip span { font-weight: 500; opacity: .8; }
+  .none { color: var(--faint); font-size: 12.5px; }
+  canvas.spark { width: 110px; height: 30px; flex: none; }
+  .placeholder { grid-column: 1 / -1; display: grid; place-items: center; min-height: 360px;
+    border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); text-align: center; }
+  .placeholder .spin { width: 38px; height: 38px; border: 3px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; margin: 0 auto 12px; animation: spin 1s linear infinite; }
+
+  /* side panel */
+  .side { display: flex; flex-direction: column; gap: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+  .cls { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 10px; margin: 9px 0; }
+  .cls .name { display: flex; align-items: center; gap: 8px; font-weight: 500; text-transform: capitalize; }
+  .cls .name i { width: 10px; height: 10px; border-radius: 3px; }
+  .bar { height: 8px; background: #17213a; border-radius: 99px; overflow: hidden; }
+  .bar div { height: 100%; border-radius: 99px; transition: width .6s ease; }
+  .cls .c { text-align: right; color: var(--muted); }
+  .log { list-style: none; margin: 0; padding: 0; max-height: 430px; overflow: auto; }
+  .log li { display: grid; grid-template-columns: 62px 46px 1fr auto; gap: 8px; align-items: center;
+    padding: 7px 0; border-bottom: 1px solid #16203a; font-size: 12.5px; }
+  .log li.new { animation: in .45s ease; }
+  .log li:last-child { border-bottom: 0; }
+  @keyframes in { from { opacity: 0; transform: translateY(-4px); } }
+  .log .time { color: var(--faint); }
+  .log .camid { color: var(--accent); font-weight: 600; }
+  .log .what { display: flex; align-items: center; gap: 7px; text-transform: capitalize; }
+  .log .what i { width: 8px; height: 8px; border-radius: 50%; }
+  .log .conf { color: var(--muted); }
+  .empty { color: var(--faint); font-size: 12.5px; padding: 6px 0; }
+
+  /* lightbox */
+  .lightbox { position: fixed; inset: 0; background: rgba(2,4,10,.88); backdrop-filter: blur(4px);
+    display: none; place-items: center; z-index: 10; cursor: zoom-out; padding: 30px; }
+  .lightbox.open { display: grid; }
+  .lightbox img { max-width: 100%; max-height: 86vh; border-radius: 12px; border: 1px solid var(--line);
+    box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+  .lightbox .cap { margin-top: 12px; color: var(--muted); text-align: center; }
+  footer { margin-top: 26px; color: var(--faint); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#04101f" stroke-width="2.2"
+      stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 20h20L12 2z"/><path d="M12 9v5"/>
+      <path d="M12 17.5v.01"/></svg></div>
+    <div>
+      <h1 id="title">Traffic Sign Detection</h1>
+      <div class="sub" id="subtitle">YOLO26n · gRPC microservices</div>
+    </div>
+    <div class="spacer"></div>
+    <span class="pill"><span class="dot" id="conn"></span><b id="connText">Connecting…</b></span>
+    <span class="pill">Model <b id="model">–</b></span>
+    <span class="pill">Uptime <b class="num" id="uptime">–</b></span>
+  </header>
+
+  <section class="kpis" id="kpis"></section>
+  <section class="pipeline" id="pipeline"></section>
+
+  <div class="main">
+    <section>
+      <div class="section-title"><h2>Live cameras</h2><span id="camSummary"></span></div>
+      <div class="grid" id="grid">
+        <div class="placeholder"><div><div class="spin"></div>Waiting for the first frames from the cameras…</div></div>
+      </div>
+    </section>
+    <aside class="side">
+      <div class="card">
+        <div class="section-title"><h2>Signs spotted</h2><span>new appearances per class</span></div>
+        <div id="classes"></div>
+      </div>
+      <div class="card">
+        <div class="section-title"><h2>Detection log</h2><span>latest first</span></div>
+        <ul class="log" id="log"><li class="empty">No signs detected yet.</li></ul>
+      </div>
+    </aside>
+  </div>
+  <footer>StreamIngestion → gRPC → ObjectDetectionInference (YOLO26n) · DDM501 · click a camera to enlarge</footer>
+</div>
+
+<div class="lightbox" id="lightbox"><div><img id="lbImg" alt=""><div class="cap" id="lbCap"></div></div></div>
+
+<script>
+const CLASSES = ["prohibitory", "danger", "mandatory", "other"];
+const COLOR = { prohibitory: "#ef4444", danger: "#f59e0b", mandatory: "#3b82f6", other: "#22c55e" };
+const STALE_S = 3;
+const $ = (id) => document.getElementById(id);
+const cards = {};          // camera id -> {el, spark history}
+let prev = null;           // previous stats sample for rates
+let fpsEma = null;
+
+const fmt = (n, d = 0) => (n == null || isNaN(n)) ? "–" : Number(n).toLocaleString("en-US",
+  { minimumFractionDigits: d, maximumFractionDigits: d });
+const color = (c) => COLOR[c] || "#94a3b8";
+function dur(s) { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + "h " : "") + (h || m ? m + "m " : "") + x + "s"; }
+function sum(counters, re) { return Object.entries(counters).filter(([k]) => re.test(k))
+  .reduce((a, [, v]) => a + v, 0); }
+
+function kpi(label, value, unit, hint) {
+  return `<div class="kpi"><div class="label">${label}</div><div class="value num">${value}` +
+    (unit ? `<small>${unit}</small>` : "") + `</div><div class="hint">${hint || "&nbsp;"}</div></div>`;
+}
+function stage(t, n, d) { return `<div class="stage"><div class="t">${t}</div><div class="n num">${n}</div>` +
+  `<div class="d">${d}</div></div>`; }
+const ARROW = `<div class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+  stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></div>`;
+
+function ensureCard(id) {
+  if (cards[id]) return cards[id];
+  const grid = $("grid");
+  grid.querySelector(".placeholder")?.remove();
+  const el = document.createElement("article");
+  el.className = "cam";
+  el.innerHTML = `
+    <div class="screen">
+      <img alt="${id}"><img alt="">
+      <div class="badge"><span class="tag">${id.toUpperCase()}</span><span class="tag live"><i></i>LIVE</span><span class="tag off">OFFLINE</span></div>
+      <div class="metrics"><span class="tag num" data-k="fps">– fps</span><span class="tag num" data-k="lat">– ms</span></div>
+      <div class="lost"><div><div class="spin"></div>Signal lost — reconnecting<small data-k="rc"></small></div></div>
+    </div>
+    <div class="foot"><div class="chips" data-k="chips"><span class="none">No signs in view</span></div>
+      <canvas class="spark" width="220" height="60" title="round-trip latency"></canvas></div>`;
+  el.addEventListener("click", () => openLightbox(id));
+  grid.appendChild(el);
+  cards[id] = { el, hist: [] };
+  pollFrames(id, el.querySelectorAll(".screen img"));
+  const n = Object.keys(cards).length;
+  grid.style.setProperty("--cols", n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : 4);
+  return cards[id];
+}
+
+// Browsers allow only ~6 open connections per host, so 8 MJPEG streams would starve.
+// Instead each camera fetches its latest JPEG in a loop (short requests, no limit).
+// Two stacked <img> cross-fade into each other: the model analyses ~3-5 frames/s per
+// camera, and the fade makes that look like continuous motion.
+async function pollFrames(id, imgs) {
+  const urls = [null, null];
+  let front = 0, lastAt = 0;
+  for (;;) {
+    const started = performance.now();
+    try {
+      const r = await fetch(`/frame/${encodeURIComponent(id)}`, { cache: "no-store" });
+      const stamp = r.headers.get("X-Frame-Id");
+      if (r.ok && stamp !== imgs[front].dataset.stamp) {
+        const back = 1 - front, url = URL.createObjectURL(await r.blob());
+        await new Promise((ok) => { imgs[back].onload = imgs[back].onerror = ok; imgs[back].src = url; });
+        const now = performance.now();
+        const gap = lastAt ? Math.min(600, Math.max(120, now - lastAt)) : 200;
+        lastAt = now;
+        imgs[back].dataset.stamp = stamp;
+        imgs[back].style.setProperty("--fade", `${Math.round(gap * 0.9)}ms`);
+        imgs[front].style.setProperty("--fade", `${Math.round(gap * 0.9)}ms`);
+        imgs[back].style.zIndex = 1; imgs[front].style.zIndex = 0;
+        imgs[back].classList.add("show");
+        const old = front;
+        setTimeout(() => { if (front !== old) imgs[old].classList.remove("show"); }, gap);
+        if (urls[back]) URL.revokeObjectURL(urls[back]);
+        urls[back] = url;
+        front = back;
+      }
+    } catch (e) { /* server restarting: retry */ }
+    const wait = document.hidden ? 1000 : Math.max(0, 80 - (performance.now() - started));
+    await new Promise((ok) => setTimeout(ok, wait));
+  }
+}
+
+function drawSpark(canvas, hist) {
+  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  if (hist.length < 2) return;
+  const max = Math.max(...hist) * 1.15, min = 0;
+  const x = (i) => i / (hist.length - 1) * (w - 4) + 2, y = (v) => h - 4 - (v - min) / (max - min || 1) * (h - 10);
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, "rgba(56,189,248,.35)"); g.addColorStop(1, "rgba(56,189,248,0)");
+  ctx.beginPath(); ctx.moveTo(x(0), h);
+  hist.forEach((v, i) => ctx.lineTo(x(i), y(v))); ctx.lineTo(x(hist.length - 1), h); ctx.closePath();
+  ctx.fillStyle = g; ctx.fill();
+  ctx.beginPath(); hist.forEach((v, i) => i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)));
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.5; ctx.lineJoin = "round"; ctx.stroke();
+}
+
+function updateCard(id, cam, now, counters) {
+  const c = ensureCard(id), el = c.el;
+  const age = now - cam.updated;
+  el.classList.toggle("stale", age > STALE_S);
+  el.querySelector('[data-k="fps"]').textContent = `${fmt(cam.fps, 1)} fps`;
+  el.querySelector('[data-k="lat"]').textContent = `${fmt(cam.round_trip_ms)} ms`;
+  const rc = counters[`${id}_reconnects`] || 0;
+  el.querySelector('[data-k="rc"]').textContent = `no frame for ${fmt(age)} s · ${rc} reconnect${rc === 1 ? "" : "s"}`;
+  const chips = el.querySelector('[data-k="chips"]');
+  chips.innerHTML = cam.detections.length ? cam.detections.map((d) =>
+    `<span class="chip" style="color:${color(d.class)};border-color:${color(d.class)}55;background:${color(d.class)}14">` +
+    `<i style="background:${color(d.class)}"></i>${d.class}<span>${Math.round(d.conf * 100)}%</span></span>`).join("")
+    : `<span class="none">No signs in view</span>`;
+  if (age <= STALE_S) { c.hist.push(cam.round_trip_ms); if (c.hist.length > 60) c.hist.shift(); }
+  drawSpark(el.querySelector("canvas"), c.hist);
+}
+
+function render(s) {
+  const counters = s.counters || {}, cams = s.cameras || {}, ids = Object.keys(cams).sort(
+    (a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (s.meta?.title) { $("title").textContent = s.meta.title; document.title = s.meta.title + " · Live"; }
+  if (s.meta?.subtitle) $("subtitle").textContent = s.meta.subtitle;
+  $("model").textContent = s.model_version ? s.model_version.replace(/-\d+$/, "") : "–";
+  $("uptime").textContent = dur(s.uptime_s || 0);
+
+  // rates
+  const t = performance.now() / 1000, preds = counters.predictions || 0;
+  if (prev) { const r = (preds - prev.preds) / Math.max(t - prev.t, 1e-3);
+    fpsEma = fpsEma == null ? r : fpsEma * 0.6 + r * 0.4; }
+  prev = { t, preds };
+
+  const live = ids.filter((id) => s.now - cams[id].updated <= STALE_S);
+  const lat = live.map((id) => cams[id].model_ms), rtt = live.map((id) => cams[id].round_trip_ms);
+  const avg = (a) => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const captured = sum(counters, /^cam.*_frames$/), dropped = sum(counters, /_dropped$/);
+  const reconnects = sum(counters, /_reconnects$/), errors = sum(counters, /^rpc_error/);
+  const batches = counters.batches;
+  const spotted = Object.values(s.class_counts || {}).reduce((a, b) => a + b, 0);
+
+  $("kpis").innerHTML = [
+    kpi("Cameras online", `${live.length}<small>/ ${ids.length || "–"}</small>`, "",
+      reconnects ? `${reconnects} reconnects so far` : "all streams healthy"),
+    kpi("Throughput", fmt(fpsEma, 1), "fps", "frames analysed per second"),
+    kpi("Model latency", fmt(avg(lat)), "ms", batches ? "per batch (server side)" : "per frame (server side)"),
+    kpi("Round-trip", fmt(avg(rtt)), "ms", "ingestion → gRPC → back"),
+    batches ? kpi("Avg batch size", fmt(preds / batches, 1), "frames", `${fmt(batches)} DetectBatch calls`)
+            : kpi("Frames analysed", fmt(preds), "", `${fmt(counters.rendered)} rendered`),
+    kpi("Signs spotted", fmt(spotted), "", "new appearances"),
+  ].join("");
+
+  $("pipeline").innerHTML = [
+    stage(`${ids.length || "–"} camera${ids.length === 1 ? "" : "s"}`, fmt(captured), "frames captured · RTSP / video"),
+    stage("Ingestion", fmt(dropped), "dropped (newest frames kept)"),
+    stage(batches ? "gRPC DetectBatch" : "gRPC Detect", fmt(batches ?? preds),
+      batches ? `batches · ${fmt(preds)} frames` : `requests · ${errors} errors`),
+    stage("YOLO26n inference", `${fmt(avg(lat))} ms`, s.model_version ? s.model_version.replace(/-\d+$/, "") : "–"),
+    stage("Renderer", fmt(counters.rendered), "frames drawn · MJPEG + MP4"),
+  ].join(ARROW);
+
+  $("camSummary").textContent = ids.length ? `${live.length} of ${ids.length} streaming` : "";
+  ids.forEach((id) => updateCard(id, cams[id], s.now, counters));
+
+  // classes
+  const cc = s.class_counts || {}, names = [...new Set([...CLASSES, ...Object.keys(cc)])];
+  const max = Math.max(1, ...names.map((n) => cc[n] || 0));
+  $("classes").innerHTML = names.map((n) => `<div class="cls"><div class="name"><i style="background:${color(n)}"></i>${n}</div>
+    <div class="bar"><div style="width:${(cc[n] || 0) / max * 100}%;background:${color(n)}"></div></div>
+    <div class="c num">${fmt(cc[n] || 0)}</div></div>`).join("");
+
+  // log
+  const ev = s.events || [];
+  const key = ev.length ? `${ev[0].t}-${ev[0].camera}-${ev[0].class}-${ev.length}` : "";
+  if (key !== $("log").dataset.key) {
+    $("log").dataset.key = key;
+    const seen = Number($("log").dataset.seen || 0);
+    $("log").dataset.seen = ev.length ? ev[0].t : seen;
+    $("log").innerHTML = ev.length ? ev.map((e) => `<li class="${seen && e.t > seen ? "new" : ""}"><span class="time num">${new Date(e.t * 1000)
+      .toLocaleTimeString("en-GB")}</span><span class="camid">${e.camera}</span>
+      <span class="what"><i style="background:${color(e.class)}"></i>${e.class}</span>
+      <span class="conf num">${Math.round(e.conf * 100)}%</span></li>`).join("")
+      : `<li class="empty">No signs detected yet.</li>`;
+  }
+}
+
+async function tick() {
+  try {
+    const r = await fetch("/stats", { cache: "no-store" });
+    render(await r.json());
+    $("conn").classList.remove("off"); $("connText").textContent = "Live";
+  } catch (e) {
+    $("conn").classList.add("off"); $("connText").textContent = "Disconnected";
+  }
+}
+
+function openLightbox(id) {
+  $("lbImg").src = `/stream/${encodeURIComponent(id)}`;  // one MJPEG connection is fine
+  $("lbCap").textContent = `${id.toUpperCase()} · live annotated stream`;
+  $("lightbox").classList.add("open");
+}
+function closeLightbox() { $("lightbox").classList.remove("open"); $("lbImg").removeAttribute("src"); }
+$("lightbox").addEventListener("click", closeLightbox);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeLightbox(); });
+
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>

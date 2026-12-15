@@ -1,0 +1,6 @@
+# camera-2 for the Seoul demo: start at 1:00 (city part), then 0:00-1:00, so it differs from camera-1.
+ffconcat version 1.0
+file 'seoul.mp4'
+inpoint 60
+file 'seoul.mp4'
+outpoint 60
