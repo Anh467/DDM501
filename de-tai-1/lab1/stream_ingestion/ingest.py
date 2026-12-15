@@ -459,6 +459,7 @@ class IngestionPipeline:
             self.stats,
             output_dir=config.output_dir,
             ui_port=config.ui_port,
+            ui_subtitle="Lab 1 · YOLO26n fine-tuned on GTSDB · gRPC microservices",
         )
 
     def run(self) -> dict[str, int]:

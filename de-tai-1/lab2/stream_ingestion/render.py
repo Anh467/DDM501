@@ -1,16 +1,24 @@
-"""Video renderer (thread 3) and a tiny MJPEG web UI.
+"""Video renderer (thread 3) and the live web dashboard.
 
 The renderer takes ``Prediction`` items from queue 2, draws the boxes,
 writes one annotated ``.mp4`` per camera (optional) and keeps the latest
-annotated frame of each camera for the browser UI at ``http://host:<port>/``.
+annotated frame of each camera for the browser dashboard at
+``http://host:<port>/``:
+
+* ``/``                 the dashboard (``ui.html``, no external assets)
+* ``/stats``            JSON polled by the dashboard every second
+* ``/frame/<camera>``   latest annotated JPEG (the dashboard polls it)
+* ``/stream/<camera>``  MJPEG stream of the annotated frames
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -23,22 +31,31 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("stream_ingestion.render")
 
-#: BGR colour per class name (unknown classes are grey).
+#: BGR colour per class name (unknown classes are grey); same palette as the dashboard.
 COLORS: dict[str, tuple[int, int, int]] = {
-    "prohibitory": (40, 40, 220),
-    "danger": (0, 165, 255),
-    "mandatory": (220, 120, 20),
-    "other": (60, 180, 60),
+    "prohibitory": (68, 68, 239),  # #ef4444
+    "danger": (11, 158, 245),  # #f59e0b
+    "mandatory": (246, 130, 59),  # #3b82f6
+    "other": (94, 197, 34),  # #22c55e
 }
 
+#: Dashboard page, served as-is at ``/``.
+UI_PAGE = Path(__file__).with_name("ui.html")
+#: Events kept for the dashboard's detection log.
+MAX_EVENTS = 40
 
-def draw_detections(image: np.ndarray, response: Any, round_trip_ms: float = 0.0) -> np.ndarray:
-    """Return a copy of ``image`` with boxes, labels and a status line.
+
+def draw_detections(
+    image: np.ndarray, response: Any, round_trip_ms: float = 0.0, status_bar: bool = True
+) -> np.ndarray:
+    """Return a copy of ``image`` with boxes, labels and (optionally) a status line.
 
     Args:
         image: The frame that was sent to the server (same coordinates).
         response: ``DetectionResponse`` for that frame.
         round_trip_ms: Client-side latency shown in the status line.
+        status_bar: Draw the black status line (used in the MP4 files; the web
+            dashboard shows the same numbers next to the video instead).
 
     Returns:
         The annotated frame.
@@ -48,21 +65,23 @@ def draw_detections(image: np.ndarray, response: Any, round_trip_ms: float = 0.0
         color = COLORS.get(det.class_name, (160, 160, 160))
         p1 = (int(det.box.x1), int(det.box.y1))
         p2 = (int(det.box.x2), int(det.box.y2))
-        cv2.rectangle(canvas, p1, p2, color, 2)
+        cv2.rectangle(canvas, p1, p2, color, 2, cv2.LINE_AA)
         label = f"{det.class_name} {det.confidence:.2f}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        top = max(0, p1[1] - th - 6)
-        cv2.rectangle(canvas, (p1[0], top), (p1[0] + tw + 4, top + th + 6), color, -1)
+        top = max(0, p1[1] - th - 8)
+        cv2.rectangle(canvas, (p1[0] - 1, top), (p1[0] + tw + 8, top + th + 8), color, -1)
         cv2.putText(
             canvas,
             label,
-            (p1[0] + 2, top + th + 2),
+            (p1[0] + 4, top + th + 3),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.5,
             (255, 255, 255),
             1,
             cv2.LINE_AA,
         )
+    if not status_bar:
+        return canvas
     status = (
         f"{response.camera_id} #{response.frame_id}  {len(response.detections)} signs  "
         f"model {response.inference_ms:.0f} ms  round-trip {round_trip_ms:.0f} ms"
@@ -85,6 +104,8 @@ class Renderer(threading.Thread):
         output_dir: str | None = None,
         ui_port: int | None = None,
         video_fps: float = 5.0,
+        ui_title: str | None = None,
+        ui_subtitle: str | None = None,
     ) -> None:
         """Configure outputs.
 
@@ -95,6 +116,8 @@ class Renderer(threading.Thread):
             output_dir: Folder for ``<camera>.mp4`` files (``None`` = no files).
             ui_port: Port of the MJPEG web UI (``None`` = no UI).
             video_fps: Frame rate written in the output videos.
+            ui_title: Dashboard title (default: ``UI_TITLE`` env or the page default).
+            ui_subtitle: Dashboard subtitle (default: ``UI_SUBTITLE`` env).
         """
         super().__init__(name="renderer", daemon=True)
         self.in_queue = in_queue
@@ -106,6 +129,15 @@ class Renderer(threading.Thread):
         self.latest: dict[str, bytes] = {}
         self.latest_lock = threading.Lock()
         self.last_detections: dict[str, list[dict[str, Any]]] = {}
+        self.cameras: dict[str, dict[str, Any]] = {}
+        self.class_counts: dict[str, int] = {}
+        self.events: deque[dict[str, Any]] = deque(maxlen=MAX_EVENTS)
+        self.model_version = ""
+        self.started = time.time()
+        self.meta = {
+            "title": ui_title or os.getenv("UI_TITLE", ""),
+            "subtitle": ui_subtitle or os.getenv("UI_SUBTITLE", ""),
+        }
         self.http: ThreadingHTTPServer | None = None
         if ui_port:
             self.http = ThreadingHTTPServer(("0.0.0.0", ui_port), _make_handler(self))
@@ -130,9 +162,16 @@ class Renderer(threading.Thread):
     def handle(self, prediction: Prediction) -> np.ndarray:
         """Render one prediction and publish it to every output."""
         response = prediction.response
-        annotated = draw_detections(prediction.frame.image, response, prediction.round_trip_ms)
-        self._write_video(response.camera_id, annotated)
-        ok, jpeg = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        clean = draw_detections(
+            prediction.frame.image, response, prediction.round_trip_ms, status_bar=False
+        )
+        annotated = clean
+        if self.output_dir is not None:
+            annotated = draw_detections(
+                prediction.frame.image, response, prediction.round_trip_ms, status_bar=True
+            )
+            self._write_video(response.camera_id, annotated)
+        ok, jpeg = cv2.imencode(".jpg", clean, [cv2.IMWRITE_JPEG_QUALITY, 82])
         detections = [
             {"class": d.class_name, "conf": round(d.confidence, 3)} for d in response.detections
         ]
@@ -140,6 +179,7 @@ class Renderer(threading.Thread):
             if ok:
                 self.latest[response.camera_id] = jpeg.tobytes()
             self.last_detections[response.camera_id] = detections
+            self._update_camera(response, detections, prediction.round_trip_ms)
         self.stats.inc("rendered")
         if detections:
             logger.info(
@@ -151,6 +191,43 @@ class Renderer(threading.Thread):
                 prediction.round_trip_ms,
             )
         return annotated
+
+    def _update_camera(
+        self, response: Any, detections: list[dict[str, Any]], round_trip_ms: float
+    ) -> None:
+        """Update the dashboard data of one camera (caller holds ``latest_lock``).
+
+        A sign counts as *spotted* when its class appears on a camera that did not
+        show that class in the previous frame, so a sign visible for 50 frames is
+        logged once.
+        """
+        now = time.time()
+        cam = self.cameras.get(response.camera_id)
+        if cam is None:
+            cam = self.cameras[response.camera_id] = {"fps": 0.0, "classes": set(), "frames": 0}
+        else:
+            gap = now - cam["updated"]
+            if gap > 0:
+                rate = 1.0 / gap
+                cam["fps"] = rate if cam["frames"] < 2 else 0.8 * cam["fps"] + 0.2 * rate
+        best: dict[str, float] = {}
+        for det in detections:
+            best[det["class"]] = max(best.get(det["class"], 0.0), det["conf"])
+        for name in sorted(set(best) - cam["classes"]):
+            self.class_counts[name] = self.class_counts.get(name, 0) + 1
+            self.events.appendleft(
+                {"t": now, "camera": response.camera_id, "class": name, "conf": best[name]}
+            )
+        cam.update(
+            classes=set(best),
+            frames=cam["frames"] + 1,
+            updated=now,
+            frame_id=response.frame_id,
+            model_ms=round(response.inference_ms, 1),
+            round_trip_ms=round(round_trip_ms, 1),
+        )
+        if response.model_version:
+            self.model_version = response.model_version
 
     def run(self) -> None:
         """Render until stopped."""
@@ -173,23 +250,32 @@ class Renderer(threading.Thread):
             return self.latest.get(camera_id)
 
     def status(self) -> dict[str, Any]:
-        """Data served at ``/stats``."""
+        """Data served at ``/stats`` (polled by the dashboard)."""
+        now = time.time()
         with self.latest_lock:
-            cameras = sorted(self.latest)
-            last = dict(self.last_detections)
-        return {"cameras": cameras, "last_detections": last, "counters": self.stats.snapshot()}
-
-
-_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Traffic sign detection</title>
-<style>body{{font-family:system-ui;background:#111;color:#eee;margin:20px}}
-.grid{{display:flex;flex-wrap:wrap;gap:16px}}figure{{margin:0}}
-img{{max-width:640px;border:1px solid #444}}
-pre{{background:#222;padding:8px}}</style></head><body>
-<h2>Traffic sign detection – live cameras</h2><div class="grid">{cams}</div>
-<h3>Stats</h3><pre id="s"></pre><script>
-async function r(){{try{{const x=await fetch('/stats');document.getElementById('s').textContent=
-JSON.stringify(await x.json(),null,2)}}catch(e){{}}}}
-setInterval(r,1000);r();</script></body></html>"""
+            cameras = {
+                cam_id: {
+                    "updated": cam["updated"],
+                    "fps": round(cam["fps"] if now - cam["updated"] < 3 else 0.0, 2),
+                    "frame_id": cam["frame_id"],
+                    "model_ms": cam["model_ms"],
+                    "round_trip_ms": cam["round_trip_ms"],
+                    "detections": self.last_detections.get(cam_id, []),
+                }
+                for cam_id, cam in self.cameras.items()
+            }
+            class_counts = dict(self.class_counts)
+            events = list(self.events)
+        return {
+            "now": now,
+            "uptime_s": round(now - self.started, 1),
+            "meta": self.meta,
+            "model_version": self.model_version,
+            "cameras": cameras,
+            "class_counts": class_counts,
+            "events": events,
+            "counters": self.stats.snapshot(),
+        }
 
 
 def _make_handler(renderer: Renderer) -> type[BaseHTTPRequestHandler]:
@@ -203,26 +289,35 @@ def _make_handler(renderer: Renderer) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:  # noqa: N802 - name fixed by http.server
             """Route GET requests."""
-            if self.path == "/":
-                cams = (
-                    "".join(
-                        f'<figure><figcaption>{c}</figcaption><img src="/stream/{c}"></figure>'
-                        for c in renderer.status()["cameras"]
-                    )
-                    or "<p>Waiting for frames… reload in a few seconds.</p>"
-                )
-                self._send(200, "text/html; charset=utf-8", _PAGE.format(cams=cams).encode())
+            if self.path in ("/", "/index.html"):
+                self._send(200, "text/html; charset=utf-8", UI_PAGE.read_bytes())
             elif self.path == "/stats":
                 self._send(200, "application/json", json.dumps(renderer.status()).encode())
+            elif self.path.startswith("/frame/"):
+                jpeg = renderer.frame_for(self.path.removeprefix("/frame/"))
+                if jpeg is None:
+                    self._send(404, "text/plain", b"no frame yet")
+                else:
+                    # a new JPEG object per rendered frame: its id tells the page it changed
+                    self._send(200, "image/jpeg", jpeg, {"X-Frame-Id": str(id(jpeg))})
             elif self.path.startswith("/stream/"):
                 self._stream(self.path.removeprefix("/stream/"))
             else:
                 self._send(404, "text/plain", b"not found")
 
-        def _send(self, code: int, content_type: str, body: bytes) -> None:
+        def _send(
+            self,
+            code: int,
+            content_type: str,
+            body: bytes,
+            headers: dict[str, str] | None = None,
+        ) -> None:
             self.send_response(code)
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
 
