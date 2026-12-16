@@ -268,3 +268,50 @@ def test_sync_atlassian_indexes_confluence_and_jira_with_access():
     manager = database.retrieve("2027 engineering budget headcount", k=3, role="manager")
     assert "CONF-301" in {d.metadata["section_id"] for d in manager}
     assert database.sync_atlassian()["jira"]["added"] == 0  # idempotent
+
+
+class _NoConfluence(AtlassianMock):
+    """Mock whose token reaches Jira but is refused by Confluence (HTTP 401)."""
+
+    def confluence_pages(self, spaces: tuple[str, ...]) -> list[dict]:  # noqa: ARG002
+        """Refuse like a token without Confluence access."""
+        raise AtlassianError("HTTP 401")
+
+
+def test_sync_atlassian_keeps_jira_when_confluence_fails():
+    settings = get_settings()
+    database.sync_atlassian()  # seed both sources
+    client = _NoConfluence(Path(settings.atlassian_mock_dir), settings.jira_project_key)
+    result = database.sync_atlassian(client=client)
+    assert result["confluence"] == {"error": "HTTP 401"}
+    assert result["jira"]["total"] > 0
+    kept = {row["source"] for row in database.list_sources()}
+    assert {"confluence", "jira"} <= kept  # failed source keeps its old chunks
+
+
+def test_sync_atlassian_raises_when_both_sources_fail():
+    class _Down(_NoConfluence):
+        """Mock that refuses both products."""
+
+        def jira_issues(self, jql: str, limit: int) -> list[dict]:  # noqa: ARG002
+            """Refuse Jira too."""
+            raise AtlassianError("HTTP 401")
+
+    settings = get_settings()
+    with pytest.raises(AtlassianError, match="Confluence: .*Jira: "):
+        database.sync_atlassian(client=_Down(Path(settings.atlassian_mock_dir), "DEV"))
+
+
+def test_cloud_issue_status_falls_back_to_category_when_garbled():
+    from app.atlassian import _issue
+
+    raw = {
+        "key": "DEMO-4",
+        "fields": {
+            "summary": "Migrate CI",
+            "status": {"name": "Đ� xong", "statusCategory": {"key": "done"}},
+        },
+    }
+    assert _issue(raw, "https://x.atlassian.net")["status"] == "Done"
+    raw["fields"]["status"] = {"name": "Thực hiện", "statusCategory": {"key": "new"}}
+    assert _issue(raw, "https://x.atlassian.net")["status"] == "Thực hiện"

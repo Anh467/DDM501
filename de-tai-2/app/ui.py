@@ -640,6 +640,13 @@ def refresh_sources(user: dict[str, Any] | None) -> tuple[str, Any]:
     return render_source_status(data), _source_rows(data)
 
 
+def _sync_counts(counts: dict[str, Any]) -> str:
+    """Describe one source's sync result: chunk counts, or the error that stopped it."""
+    if "error" in counts:
+        return f'<span class="dm-sync-error">Lỗi: {html.escape(str(counts["error"]))}</span>'
+    return f"{counts['total']} chunk · +{counts['added']} / −{counts['deleted']}"
+
+
 def sync_atlassian(user: dict[str, Any] | None) -> tuple[str, str, Any]:
     """Sync Jira and Confluence now (admin only)."""
     _require_admin(user)
@@ -656,7 +663,7 @@ def sync_atlassian(user: dict[str, Any] | None) -> tuple[str, str, Any]:
     ]
     body = "".join(
         f'<div class="dm-row"><span>{icon("book-open" if n == "confluence" else "ticket")}'
-        f"{n.title()}</span><span>{c['total']} chunk · +{c['added']} / −{c['deleted']}</span></div>"
+        f"{n.title()}</span><span>{_sync_counts(c)}</span></div>"
         for n, c in rows
     )
     done = icon("circle-check", "dm-ok")
