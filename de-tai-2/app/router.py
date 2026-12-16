@@ -1,0 +1,243 @@
+"""Semantic router with confidence (FR-02, FR-12) and a keyword baseline (experiment E1).
+
+Owner: Bảo (B2).
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Sequence
+from typing import Literal
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from pydantic import BaseModel, Field
+
+from app.prompts import RouterPrompt, load_router_prompt
+
+Route = Literal["rag", "general"]
+
+
+class RouteDecision(BaseModel):
+    """Structured output of the router.
+
+    Attributes:
+        route: ``rag`` for internal handbook questions, ``general`` for everything else.
+        confidence: How sure the router is, from 0 to 1.
+        reason: One short sentence explaining the decision.
+    """
+
+    route: Route = Field(description="'rag' for Tekora internal handbook questions, else 'general'")
+    confidence: float = Field(ge=0.0, le=1.0, description="Confidence from 0 to 1")
+    reason: str = Field(description="One short sentence explaining the decision")
+
+
+_VI_CHARS = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]")
+_VI_WORDS = re.compile(r"\b(khong|chinh sach|cong ty|bao nhieu|la gi|xin chao|minh|toi|ban)\b")
+
+
+def detect_language(text: str) -> str:
+    """Return ``vi`` for Vietnamese text, otherwise ``en``.
+
+    Args:
+        text: User message.
+
+    Returns:
+        ``vi`` or ``en``.
+    """
+    lowered = text.lower()
+    return "vi" if _VI_CHARS.search(lowered) or _VI_WORDS.search(lowered) else "en"
+
+
+def _strip_accents(text: str) -> str:
+    normalized = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
+
+
+# Keyword baseline. Matched against the accent-free lower-case query.
+_RAG_KEYWORDS = (
+    "tekora",
+    "company",
+    "our ",
+    "we have",
+    "do we",
+    "policy",
+    "policies",
+    "handbook",
+    "travel",
+    "trip",
+    "per diem",
+    "hotel",
+    "lodging",
+    "accommodation",
+    "expense",
+    "reimburs",
+    "remote",
+    "hybrid",
+    "onsite",
+    "work from home",
+    "wfh",
+    "laptop",
+    "macbook",
+    "equipment",
+    "leave",
+    "vacation",
+    "holiday",
+    "sick day",
+    "parental",
+    "maternity",
+    "paternity",
+    "sprint",
+    "definition of done",
+    "dod",
+    "definition of ready",
+    "code review",
+    "pull request approval",
+    "incident",
+    "on-call",
+    "oncall",
+    "p1",
+    "p2",
+    "postmortem",
+    "onboarding",
+    "buddy",
+    "probation",
+    "salary",
+    "salary band",
+    "bonus",
+    "promotion",
+    "pip",
+    "performance review",
+    "headcount",
+    "hiring",
+    "stipend",
+    "convention",
+    "naming rule",
+    "chinh sach",
+    "quy dinh",
+    "quy trinh",
+    "cong ty",
+    "cong tac",
+    "khach san",
+    "luu tru",
+    "nghi phep",
+    "lam tu xa",
+    "thiet bi",
+    "luong",
+    "su co",
+    "tuyen dung",
+    "phu cap",
+    "danh gia",
+    "thu viec",
+    "hoan tien",
+)
+_GENERAL_HINTS = (
+    "xin chao",
+    "chao ban",
+    "hello",
+    "hi ",
+    "hey",
+    "thank",
+    "cam on",
+    "explain",
+    "giai thich",
+    "what is the difference",
+    "khac nhau",
+    "how do i write",
+    "viet ham",
+    "python",
+    "javascript",
+    "sql",
+    "algorithm",
+    "thuat toan",
+    "big o",
+    "regex",
+    "docker",
+    "git ",
+    "calculate",
+    "tinh ",
+)
+
+
+def keyword_classify(query: str) -> RouteDecision:
+    """Classify a query with keyword rules only (no LLM). Used as the E1 baseline.
+
+    Args:
+        query: User message.
+
+    Returns:
+        A RouteDecision; confidence reflects how many keywords matched.
+    """
+    text = f" {_strip_accents(query)} "
+    rag_hits = [k for k in _RAG_KEYWORDS if k in text]
+    general_hits = [k for k in _GENERAL_HINTS if k in text]
+    if rag_hits and len(rag_hits) >= len(general_hits):
+        confidence = min(0.95, 0.65 + 0.1 * len(rag_hits))
+        return RouteDecision(route="rag", confidence=confidence, reason=f"keywords: {rag_hits[:3]}")
+    if general_hits:
+        confidence = min(0.95, 0.7 + 0.1 * len(general_hits))
+        return RouteDecision(
+            route="general", confidence=confidence, reason=f"keywords: {general_hits[:3]}"
+        )
+    return RouteDecision(route="general", confidence=0.55, reason="no keyword matched")
+
+
+def _history_text(history: Sequence[BaseMessage], max_messages: int = 6) -> str:
+    lines = []
+    for message in list(history)[-max_messages:]:
+        role = "User" if message.type == "human" else "Assistant"
+        content = message.content if isinstance(message.content, str) else str(message.content)
+        lines.append(f"{role}: {content[:300]}")
+    return "\n".join(lines)
+
+
+def build_router_messages(
+    query: str, history: Sequence[BaseMessage] | None, prompt: RouterPrompt
+) -> list[BaseMessage]:
+    """Build the messages sent to the router LLM.
+
+    Args:
+        query: Latest user message.
+        history: Previous messages of the conversation (may be empty).
+        prompt: Router system prompt.
+
+    Returns:
+        A system message and one human message.
+    """
+    history_block = _history_text(history or [])
+    content = f"Conversation so far:\n{history_block}\n\n" if history_block else ""
+    content += f"Latest user message:\n{query}"
+    return [SystemMessage(content=prompt.text), HumanMessage(content=content)]
+
+
+def classify(
+    query: str,
+    history: Sequence[BaseMessage] | None = None,
+    llm: BaseChatModel | None = None,
+    prompt: RouterPrompt | None = None,
+    config: RunnableConfig | None = None,
+) -> RouteDecision:
+    """Classify a query with the LLM router using structured output.
+
+    Args:
+        query: Latest user message.
+        history: Previous messages, used for short follow-ups.
+        llm: Chat model; defaults to the configured model.
+        prompt: Router prompt; defaults to the production prompt (Langfuse or local file).
+        config: LangChain run config (callbacks, tags) so the call appears in the trace.
+
+    Returns:
+        The route, confidence and reason.
+    """
+    from app.llm import get_chat_model  # local import avoids a cycle with fake_llm
+
+    model = llm or get_chat_model()
+    router_prompt = prompt or load_router_prompt()
+    structured = model.with_structured_output(RouteDecision)
+    run_config: RunnableConfig = {**(config or {}), "run_name": "route_decision"}
+    result = structured.invoke(build_router_messages(query, history, router_prompt), run_config)
+    if isinstance(result, dict):
+        result = RouteDecision(**result)
+    return result

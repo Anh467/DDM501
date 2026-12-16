@@ -1,0 +1,48 @@
+# Self-hosted Langfuse v2 (Lab 4, C10). Owner: Nhật Anh (N1).
+# Start: docker compose up -d   ->  http://localhost:3000
+# The LANGFUSE_INIT_* variables create a demo user, project and API keys on first start, so a
+# new team member does not have to click through the UI. Put the same keys in .env.
+# Change them (or sign up in the UI and create your own keys) for anything beyond local demos.
+services:
+  langfuse-server:
+    image: langfuse/langfuse:2
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/postgres
+      - NEXTAUTH_SECRET=mysecret
+      - SALT=mysalt
+      - NEXTAUTH_URL=http://localhost:3000
+      - TELEMETRY_ENABLED=false
+      - LANGFUSE_INIT_ORG_ID=tekora
+      - LANGFUSE_INIT_ORG_NAME=Tekora Software
+      - LANGFUSE_INIT_PROJECT_ID=devmate
+      - LANGFUSE_INIT_PROJECT_NAME=DevMate
+      - LANGFUSE_INIT_PROJECT_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-pk-lf-devmate-local}
+      - LANGFUSE_INIT_PROJECT_SECRET_KEY=${LANGFUSE_SECRET_KEY:-sk-lf-devmate-local}
+      - LANGFUSE_INIT_USER_EMAIL=admin@tekora.local
+      - LANGFUSE_INIT_USER_NAME=DevMate Admin
+      - LANGFUSE_INIT_USER_PASSWORD=devmate-admin
+
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

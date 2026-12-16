@@ -1,0 +1,203 @@
+"""Deterministic offline chat model used when there is no OpenAI key, and in tests.
+
+Owner: Bảo. It supports everything the graph needs from a real model:
+
+* ``with_structured_output(RouteDecision)`` -> keyword router,
+* ``with_structured_output(GradeDecision)`` -> word-overlap relevance grader,
+* plain calls for the rewrite, RAG and general prompts, with token streaming.
+
+Behaviour can be overridden per test with ``route_fn``, ``grade_fn`` and ``rewrite_fn``.
+The answers are obviously canned; the model exists so the whole pipeline (graph, AG-UI
+server, Gradio, Langfuse spans) can run and be tested offline.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import BaseModel, ConfigDict
+
+from app.prompts import GRADER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT
+from app.router import RouteDecision, detect_language, keyword_classify
+
+_STOP = frozenset(
+    "a an the of to in on for and or is are be what how do does i my we our at with can could "
+    "should when where which who about tekora policy policies company have has any there this "
+    "that it me you your much many get need".split()
+)
+
+_VI_TO_EN = {
+    "khach san": "hotel lodging business travel",
+    "luu tru": "lodging hotel business travel",
+    "cong tac": "business travel per diem",
+    "cong tac phi": "business travel per diem expenses",
+    "lam tu xa": "remote hybrid work",
+    "nghi phep": "annual leave time off",
+    "thiet bi": "equipment laptop",
+    "may tinh": "laptop equipment",
+    "su co": "incident severity runbook",
+    "luong": "salary bands compensation",
+}
+
+
+def _words(text: str) -> set[str]:
+    words = {w for w in re.findall(r"[a-z0-9$]+", text.lower()) if w not in _STOP and len(w) > 2}
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
+
+
+def _strip_accents(text: str) -> str:
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
+
+
+def default_grade(question: str, document: str) -> bool:
+    """Return True when at least half of the question's content words occur in the document."""
+    q_words = _words(question)
+    if not q_words:
+        return False
+    overlap = q_words & _words(document)
+    return len(overlap) >= max(1, (len(q_words) + 1) // 2)
+
+
+def default_rewrite(question: str) -> str:
+    """Translate common Vietnamese policy words to English keywords."""
+    plain = _strip_accents(question)
+    extra = [en for vi, en in _VI_TO_EN.items() if vi in plain]
+    return f"{question} {' '.join(extra)}".strip() if extra else f"{question} handbook rules"
+
+
+def default_judge(human: str) -> dict[str, Any]:
+    """Score = share of answer words found in the context (or in the question)."""
+    answer = human.rsplit("ANSWER:\n", 1)[-1]
+    reference = human.rsplit("ANSWER:\n", 1)[0]
+    a_words = _words(re.sub(r"\[[A-Z]+-\d+\]", "", answer))
+    if not a_words:
+        return {"score": 0.0, "reason": "empty answer"}
+    score = round(len(a_words & _words(reference)) / len(a_words), 2)
+    return {"score": score, "reason": "word overlap with the reference (offline judge)"}
+
+
+class GradeDecision(BaseModel):
+    """Mirror of the grader schema; the real one lives in :mod:`app.graph`."""
+
+    relevant: bool
+
+
+def _text(message: BaseMessage) -> str:
+    return message.content if isinstance(message.content, str) else str(message.content)
+
+
+class FakeChatModel(BaseChatModel):
+    """Offline stand-in for ChatOpenAI.
+
+    Attributes:
+        route_fn: Optional override of the router.
+        grade_fn: Optional override of the relevance grader ``(question, document) -> bool``.
+        rewrite_fn: Optional override of the query rewriter.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    route_fn: Callable[[str], RouteDecision] | None = None
+    grade_fn: Callable[[str, str], bool] | None = None
+    rewrite_fn: Callable[[str], str] | None = None
+
+    @property
+    def _llm_type(self) -> str:
+        return "devmate-fake"
+
+    # ----------------------------------------------------------------- structured output
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable:  # noqa: ARG002
+        """Return a runnable that produces ``schema`` instances without any network call."""
+        fields = getattr(schema, "model_fields", {})
+
+        def _run(messages: list[BaseMessage]) -> Any:
+            human = _text(messages[-1])
+            if "route" in fields:
+                query = human.split("Latest user message:\n", 1)[-1].strip()
+                decision = (self.route_fn or keyword_classify)(query)
+                return schema(**decision.model_dump())
+            if "relevant" in fields:
+                question, _, document = human.partition("\n\nDocument:\n")
+                question = question.removeprefix("Question:\n")
+                return schema(relevant=(self.grade_fn or default_grade)(question, document))
+            if "score" in fields:
+                return schema(**default_judge(human))
+            raise ValueError(f"FakeChatModel does not support schema {schema!r}")
+
+        return RunnableLambda(_run, name=f"fake_structured_{getattr(schema, '__name__', 'out')}")
+
+    # ----------------------------------------------------------------- free text
+    def _answer(self, messages: list[BaseMessage]) -> str:
+        system = _text(messages[0]) if messages and messages[0].type == "system" else ""
+        question = _text(messages[-1])
+        if system.startswith(REWRITE_SYSTEM_PROMPT[:40]):
+            return (self.rewrite_fn or default_rewrite)(question)
+        if system.startswith(GRADER_SYSTEM_PROMPT[:40]):
+            return "yes"
+        if "Retrieved context:" in system:
+            return self._rag_answer(question, system.split("Retrieved context:", 1)[1])
+        return self._general_answer(question, len(messages) - 2)
+
+    @staticmethod
+    def _rag_answer(question: str, context: str) -> str:
+        q_words = _words(question)
+        scored: list[tuple[int, str, str]] = []
+        for chunk in context.split("\n\n---\n\n"):
+            match = re.match(r"\s*\[(?P<id>[A-Z]+-\d+)\][^\n]*\n(?P<body>.*)", chunk, re.S)
+            if not match:
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", match.group("body")):
+                score = len(q_words & _words(sentence))
+                if score:
+                    scored.append((score, sentence.strip(), match.group("id")))
+        if not scored:
+            return "The handbook has no information about this."
+        scored.sort(key=lambda item: -item[0])
+        return " ".join(f"{sentence} [{sec}]" for _, sentence, sec in scored[:2])
+
+    @staticmethod
+    def _general_answer(question: str, history_len: int) -> str:
+        lang = detect_language(question)
+        plain = _strip_accents(question)
+        if any(g in plain for g in ("xin chao", "chao ban", "hello", "hi", "hey")):
+            if lang == "vi":
+                return "Xin chào! Mình là DevMate, trợ lý tri thức nội bộ của Tekora. Bạn cần gì?"
+            return "Hello! I am DevMate, Tekora's internal knowledge assistant. How can I help?"
+        memory = f" (I remember {history_len} earlier messages.)" if history_len > 0 else ""
+        if lang == "vi":
+            return f'[Chế độ offline] Mình sẽ trả lời câu: "{question}" khi có API key.{memory}'
+        return f'[Offline mode] I would answer "{question}" with a real LLM.{memory}'
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        """Return the canned answer in one piece."""
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(self._answer(messages)))])
+
+    def _stream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> Iterator[ChatGenerationChunk]:
+        """Stream the canned answer word by word, like a real model."""
+        for token in re.findall(r"\S+\s*", self._answer(messages)):
+            chunk = ChatGenerationChunk(message=AIMessageChunk(content=token))
+            if run_manager:
+                run_manager.on_llm_new_token(token, chunk=chunk)
+            yield chunk
