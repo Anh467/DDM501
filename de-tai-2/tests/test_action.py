@@ -364,3 +364,13 @@ def test_status_that_needs_an_assignee_is_applied_after_assigning(jira):
 def test_unknown_or_ambiguous_person_is_not_guessed(graph):
     out = run_query("Gán DEV-101 cho Tran Khong Co", "p1", graph=graph)
     assert out["pending_action"] is None and "Tran Khong Co" in out["response"]
+
+
+def test_delete_is_refused_before_approval_when_jira_forbids_it(jira):
+    class _NoDelete(AtlassianMock):
+        def can_delete(self, key):  # noqa: ARG002
+            return False
+
+    graph = build_graph(llm=FakeChatModel(), atlassian=_NoDelete(jira.folder, "DEV"))
+    out = run_query("xoá ticket DEV-106", "nd1", graph=graph, role="admin")
+    assert out["pending_action"] is None and "Delete issues" in out["response"]

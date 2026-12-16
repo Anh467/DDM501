@@ -199,6 +199,13 @@ ACTION_MESSAGES = {
         "en": "Only managers and admins can delete tickets. Ask a manager to delete {key}, or "
         "move it to Done.",
     },
+    "jira_no_delete": {
+        "vi": "Tài khoản Jira của DevMate không có quyền xoá ticket {key} (Delete issues). "
+        "Nhờ admin project thêm tài khoản này vào vai trò Administrators, hoặc chuyển "
+        "ticket sang Done.",
+        "en": "DevMate's Jira account lacks the Delete issues permission for {key}. Ask a project "
+        "admin to add it to the Administrators role, or move the ticket to Done.",
+    },
     "list_title": {
         "vi": "Ticket project {project} ({count} kết quả, mới cập nhật trước)",
         "en": "Tickets of project {project} ({count} results, most recently updated first)",

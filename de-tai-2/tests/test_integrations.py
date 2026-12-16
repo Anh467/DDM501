@@ -379,3 +379,11 @@ def test_match_person_needs_every_word_and_reports_ambiguity():
     assert match_person("le hoa", people)["account_id"] == "2"  # accents ignored
     assert match_person("Le", people) == {"candidates": ["Le Minh", "Lê Hoà"]}
     assert match_person("Anh", people)["account_id"] == "1"
+
+
+def test_cloud_403_shows_jiras_own_message():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"errorMessages": ["You do not have permission to delete"]})
+
+    with pytest.raises(AtlassianError, match="permission to delete"):
+        cloud(handler).delete_issue("DEV-1")

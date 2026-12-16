@@ -156,6 +156,9 @@ class Atlassian(Protocol):
     ) -> None:
         """Assign (``""`` unassigns), change priority, move status and/or add a comment."""
 
+    def can_delete(self, key: str) -> bool:
+        """Whether DevMate's Jira account may delete ``key``."""
+
     def delete_issue(self, key: str) -> None:
         """Delete the issue permanently."""
 
@@ -313,9 +316,11 @@ class AtlassianCloud:
         except httpx.HTTPError as exc:
             raise AtlassianError(f"Không kết nối được Atlassian ({type(exc).__name__}).") from exc
         if response.status_code in (401, 403):
+            detail = _jira_errors(response)
             raise AtlassianError(
-                f"Atlassian từ chối truy cập (HTTP {response.status_code}): kiểm tra "
-                "ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN và quyền trên project/space."
+                f"Atlassian từ chối truy cập (HTTP {response.status_code})"
+                + (f": {detail}" if detail else "")
+                + ". Kiểm tra ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN và quyền trên project/space."
             )
         if response.status_code >= 400:
             detail = response.text[:300]
@@ -468,6 +473,15 @@ class AtlassianCloud:
                 "POST", f"/rest/api/3/issue/{key}/comment", json={"body": text_to_adf(comment)}
             )
 
+    def can_delete(self, key: str) -> bool:
+        """Whether the token's account holds the Delete issues permission on ``key``."""
+        body = self._call(
+            "GET",
+            "/rest/api/3/mypermissions",
+            params={"issueKey": key, "permissions": "DELETE_ISSUES"},
+        )
+        return bool(body.get("permissions", {}).get("DELETE_ISSUES", {}).get("havePermission"))
+
     def delete_issue(self, key: str) -> None:
         """Delete the issue (needs the Delete issues permission on the project)."""
         self._call("DELETE", f"/rest/api/3/issue/{key}")
@@ -491,6 +505,18 @@ class AtlassianCloud:
         body = self._call("POST", "/rest/api/3/issue", json={"fields": fields})
         key = body.get("key", "")
         return {"key": key, "url": f"{self.base_url}/browse/{key}"}
+
+
+def _jira_errors(response: httpx.Response) -> str:
+    """Jira's own error messages from an error response, if any."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    messages = list(body.get("errorMessages") or []) + list((body.get("errors") or {}).values())
+    return "; ".join(str(m) for m in messages)[:300]
 
 
 def _jql_value(value: str) -> str:
@@ -630,6 +656,10 @@ class AtlassianMock:
             previous = self._changes().get(key, {}).get("comments", [])
             fields["comments"] = [*previous, comment]
         self._change(key, **fields)
+
+    def can_delete(self, key: str) -> bool:  # noqa: ARG002
+        """The simulator lets DevMate delete any ticket."""
+        return True
 
     def delete_issue(self, key: str) -> None:
         """Mark the issue deleted in ``jira_changes.json``."""

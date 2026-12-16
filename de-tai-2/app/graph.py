@@ -292,6 +292,8 @@ def prepare_action(
     if tool == "delete_ticket":
         if role not in DELETE_ROLES:
             return {**plan, "error_key": "delete_forbidden", "key": key}
+        if not client.can_delete(key):
+            return {**plan, "error_key": "jira_no_delete", "key": key}
         return plan
 
     changes: list[dict[str, str]] = []
