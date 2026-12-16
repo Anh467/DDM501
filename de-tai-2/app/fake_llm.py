@@ -31,6 +31,9 @@ _STOP = frozenset(
     "a an the of to in on for and or is are be what how do does i my we our at with can could "
     "should when where which who about tekora policy policies company have has any there this "
     "that it me you your much many get need".split()
+    # Vietnamese function words (accent-free), so "bao nhiêu" / "là gì" do not count as overlap
+    + "la gi bao nhieu nao nhung cua cho duoc khong mot cac va voi thi neu nay vay "
+    "minh ban toi chung hay nhu the".split()
 )
 
 _VI_TO_EN = {
@@ -48,7 +51,9 @@ _VI_TO_EN = {
 
 
 def _words(text: str) -> set[str]:
-    words = {w for w in re.findall(r"[a-z0-9$]+", text.lower()) if w not in _STOP and len(w) > 2}
+    """Content words of ``text``, accent-free so Vietnamese syllables match too."""
+    plain = _strip_accents(text)
+    words = {w for w in re.findall(r"[a-z0-9$]+", plain) if w not in _STOP and len(w) > 2}
     return {w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words}
 
 
@@ -60,12 +65,18 @@ def _strip_accents(text: str) -> str:
 
 
 def default_grade(question: str, document: str) -> bool:
-    """Return True when at least half of the question's content words occur in the document."""
-    q_words = _words(question)
-    if not q_words:
-        return False
-    overlap = q_words & _words(document)
-    return len(overlap) >= max(1, (len(q_words) + 1) // 2)
+    """Return True when at least half of the question's content words occur in the document.
+
+    The check runs on all words and, separately, on the words typed without accents
+    (mostly the English keywords the rewrite step adds), so a Vietnamese question still
+    matches an English handbook section and a Vietnamese Confluence page alike.
+    """
+    doc_words = _words(document)
+    ascii_part = " ".join(t for t in question.split() if t.isascii())
+    for q_words in (_words(question), _words(ascii_part)):
+        if q_words and len(q_words & doc_words) >= max(1, (len(q_words) + 1) // 2):
+            return True
+    return False
 
 
 def default_rewrite(question: str) -> str:
@@ -194,7 +205,7 @@ class FakeChatModel(BaseChatModel):
             match = re.match(r"\s*\[(?P<id>[A-Z]+-\d+)\][^\n]*\n(?P<body>.*)", chunk, re.S)
             if not match:
                 continue
-            for sentence in re.split(r"(?<=[.!?])\s+", match.group("body")):
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", match.group("body")):
                 score = len(q_words & _words(sentence))
                 if score:
                     scored.append((score, sentence.strip(), match.group("id")))

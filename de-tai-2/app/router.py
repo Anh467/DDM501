@@ -151,6 +151,14 @@ _RAG_KEYWORDS = (
     "budget",
     "trien khai",
     "phuc loi",
+    "ngan sach",
+    "hoc tap",
+    "bao hiem",
+    "kham suc khoe",
+    "sinh nhat",
+    "team building",
+    "production",
+    "moi truong phat trien",
 )
 # Requests to act in Jira (Action Agent, FR-17). Checked before the RAG keywords.
 _ACTION_KEYWORDS = (
