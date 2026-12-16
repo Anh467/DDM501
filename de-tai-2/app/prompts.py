@@ -183,7 +183,10 @@ def load_router_prompt() -> RouterPrompt:
             label="production",
             cache_ttl_seconds=60,
             fallback=local.text,
-            max_retries=0,
+            # SDK v2 passes this to backoff's max_tries, which counts the first call: 0 never
+            # matches and retries forever when Langfuse is down or the prompt is missing.
+            # 1 = one call, no retry, then the local fallback.
+            max_retries=1,
             fetch_timeout_seconds=3,
         )
     except Exception as exc:  # noqa: BLE001 - observability must never break the chat

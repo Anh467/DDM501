@@ -219,3 +219,30 @@ def test_llm_router_accuracy_on_sample(real_llm):
         for r in sample
     )
     assert correct / len(sample) >= 0.9
+
+
+def test_router_prompt_falls_back_when_langfuse_is_down(monkeypatch):
+    """Langfuse unreachable must not hang the router (max_retries=0 looped forever)."""
+    import concurrent.futures
+
+    from app import prompts
+    from app.config import get_settings
+
+    monkeypatch.setenv("PROMPT_SOURCE", "langfuse")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
+    monkeypatch.setenv("LANGFUSE_HOST", "http://127.0.0.1:9")  # nothing listens here
+    get_settings.cache_clear()
+    prompts._langfuse_client.cache_clear()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(prompts.load_router_prompt)
+            prompt = future.result(timeout=20)
+        assert (
+            prompt.version
+            == prompts.read_local_router_prompt(get_settings().router_prompt_version).version
+        )
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+        prompts._langfuse_client.cache_clear()
