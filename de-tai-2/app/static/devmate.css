@@ -71,6 +71,7 @@ footer { display: none !important; }
 .dm-badge-secondary { background: var(--dm-muted); border-color: transparent; }
 .dm-badge-rag .li { color: var(--dm-success); }
 .dm-badge-general .li { color: var(--dm-info); }
+.dm-badge-action .li { color: var(--dm-warning); }
 .dm-badge-blocked { color: var(--dm-destructive); border-color: color-mix(in srgb, var(--dm-destructive) 35%, transparent); }
 .dm-badge-role-employee .li { color: var(--dm-info); }
 .dm-badge-role-manager .li { color: var(--dm-warning); }
@@ -203,3 +204,18 @@ a.dm-btn-ghost:hover { background: var(--dm-accent); color: var(--dm-foreground)
 
 #dm-admin-bar { align-items: center !important; }
 #dm-admin-bar button { height: 40px !important; flex-grow: 0 !important; }
+
+/* ------------------------------------------------------------------ action agent */
+.dm-ticket { border: 1px solid var(--dm-border); border-radius: var(--dm-radius); padding: 12px 14px;
+  margin: 10px 0 4px; background: var(--dm-card); box-shadow: var(--dm-shadow-sm); }
+.dm-ticket-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .92rem; }
+.dm-ticket-head .li { color: var(--dm-warning); }
+.dm-ticket-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.dm-ticket-desc { font-size: .82rem; color: var(--dm-muted-foreground);
+  border-left: 2px solid var(--dm-border); padding-left: 10px; }
+#dm-approval { gap: 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--dm-warning) 40%, transparent);
+  background: color-mix(in srgb, var(--dm-warning) 8%, transparent); border-radius: var(--dm-radius); }
+#dm-approval .dm-approval-text { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
+#dm-approval button { flex-grow: 0 !important; min-width: 120px !important; }
+.dm-source-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: .85rem; }
+.dm-upload-report .dm-row span:last-child { text-align: right; }

@@ -40,9 +40,10 @@ def test_manager_sections_are_tagged():
 def test_ingest_twice_creates_no_duplicates():
     database.ingest()
     second = database.ingest()
-    stored = database.get_vectorstore().get(include=[])["ids"]
+    source = get_settings().data_path.name
+    stored = database.get_vectorstore().get(where={"source": source}, include=[])["ids"]
     assert second["added"] == 0
-    assert len(stored) == second["total"]
+    assert len(stored) == len(database.build_chunks(_text())) == len(set(stored))
 
 
 def test_retrieve_returns_right_section():

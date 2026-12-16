@@ -12,7 +12,7 @@ Sub-commands::
 
 Loop: 👎 feedback, a low ``faithfulness`` judge score or a low ``route_confidence`` puts the
 query into the Langfuse dataset ``failure_cases`` (``collect``). A person fills
-``expected_output = {"route": "rag" | "general"}`` in the Langfuse UI (or in
+``expected_output = {"route": "rag" | "general" | "action"}`` in the Langfuse UI (or in
 ``eval/failure_cases.jsonl``). ``improve`` asks the LLM for a v2 prompt that fixes these
 cases, evaluates v1 and v2 on ``eval/router_testset.jsonl`` and only accepts v2 when it is at
 least as accurate AND does not break any question v1 answered correctly. Accepted prompts are
@@ -49,8 +49,10 @@ DATASET_NAME = "failure_cases"
 
 META_PROMPT = """You improve the system prompt of an LLM router for DevMate, the internal assistant
 of Tekora Software. The router outputs route "rag" (answer must come from Tekora's internal
-handbook: policies, internal processes, conventions, runbooks, HR, equipment, compensation) or
-"general" (greetings, general programming, maths, general knowledge, follow-ups).
+knowledge: handbook policies, internal processes, conventions, runbooks, HR, equipment,
+compensation, internal documents, Confluence pages, status of Jira tickets), "action" (create a
+Jira ticket, estimate effort, write the weekly report) or "general" (greetings, general
+programming, maths, general knowledge, follow-ups).
 
 Below is the current prompt and questions it misrouted, with the correct route.
 Write an improved prompt that:
@@ -86,14 +88,14 @@ def labelled_failures(use_langfuse: bool = True) -> list[dict[str, Any]]:
     cases = [
         {"query": c["query"], "expected_route": c["expected_route"], "origin": "local"}
         for c in load_jsonl(FAILURES_FILE)
-        if c.get("expected_route") in ("rag", "general")
+        if c.get("expected_route") in ("rag", "general", "action")
     ]
     if use_langfuse and get_settings().langfuse_enabled:
         try:
             for item in _langfuse().get_dataset(DATASET_NAME).items:
                 expected = (item.expected_output or {}).get("route")
                 query = (item.input or {}).get("query")
-                if query and expected in ("rag", "general"):
+                if query and expected in ("rag", "general", "action"):
                     cases.append({"query": query, "expected_route": expected, "origin": "langfuse"})
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] cannot read Langfuse dataset {DATASET_NAME}: {exc}")

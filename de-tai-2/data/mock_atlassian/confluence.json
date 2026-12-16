@@ -1,0 +1,42 @@
+[
+  {
+    "id": "101",
+    "space": "ENG",
+    "title": "Deployment Runbook",
+    "url": "mock://confluence/ENG/101",
+    "updated": "2026-12-08T09:00:00.000Z",
+    "body": "<h2>Release train</h2><p>Production deployments happen every Tuesday and Thursday at 14:00 (GMT+7) through the GitHub Actions pipeline <code>deploy-prod</code>.</p><p>A release needs a green staging smoke test and approval from the on-call engineer in the #release channel.</p><h2>Rollback</h2><p>Rollback is done with <code>make rollback VERSION=x.y.z</code>; the previous container image is kept for 14 days. A rollback must be announced in #incident within 10 minutes.</p><h2>Freeze</h2><p>No production deployment from 20 December to 3 January except P1 hotfixes approved by the Head of Engineering.</p>"
+  },
+  {
+    "id": "102",
+    "space": "ENG",
+    "title": "REST API Design Guidelines",
+    "url": "mock://confluence/ENG/102",
+    "updated": "2026-11-20T09:00:00.000Z",
+    "body": "<p>All public APIs are versioned in the path (<code>/v1/</code>). Resource names are plural nouns in kebab-case.</p><ul><li>Errors use RFC 7807 problem+json with a stable <code>code</code> field.</li><li>Pagination is cursor-based with <code>limit</code> (max 100) and <code>cursor</code>.</li><li>Every endpoint must have an OpenAPI description reviewed in the pull request.</li></ul><p>Breaking changes require a new major version and 90 days of deprecation notice.</p>"
+  },
+  {
+    "id": "103",
+    "space": "ENG",
+    "title": "Local Development Setup",
+    "url": "mock://confluence/ENG/103",
+    "updated": "2026-10-02T09:00:00.000Z",
+    "body": "<p>Clone the monorepo, run <code>make bootstrap</code> then <code>docker compose up</code>. Services start on ports 8000 (API), 5173 (web) and 5432 (Postgres).</p><p>Secrets for development are pulled from 1Password vault <strong>Tekora-Dev</strong> with <code>make secrets</code>; never copy production secrets to a laptop.</p>"
+  },
+  {
+    "id": "201",
+    "space": "HR",
+    "title": "Benefits FAQ",
+    "url": "mock://confluence/HR/201",
+    "updated": "2026-09-15T09:00:00.000Z",
+    "body": "<h2>Health insurance</h2><p>Every employee gets the Bao Viet premium health package from the first day; family members can be added at 50% of the price.</p><h2>Learning budget</h2><p>Each engineer has a learning budget of $500 per year for courses, books and conference tickets; unused budget does not carry over.</p><h2>Gym</h2><p>Tekora reimburses up to $30 per month of gym membership.</p>"
+  },
+  {
+    "id": "301",
+    "space": "MGMT",
+    "title": "2027 Engineering Budget",
+    "url": "mock://confluence/MGMT/301",
+    "updated": "2026-12-01T09:00:00.000Z",
+    "body": "<p>The 2027 engineering budget is $1.2M: 70% salaries, 15% cloud (AWS), 10% tooling and 5% training.</p><p>Headcount plan: 4 new backend engineers and 1 SRE in Q1-Q2 2027. Contractor spend is capped at $8,000 per month.</p>"
+  }
+]

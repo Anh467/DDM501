@@ -185,7 +185,7 @@ def test_per_turn_fields_are_reset(graph):
 def test_router_testset_is_well_formed():
     rows = [json.loads(line) for line in TESTSET.read_text(encoding="utf-8").splitlines() if line]
     assert len(rows) >= 100
-    assert {r["expected_route"] for r in rows} == {"rag", "general"}
+    assert {r["expected_route"] for r in rows} == {"rag", "general", "action"}
     assert {r["lang"] for r in rows} == {"vi", "en"}
     assert all(set(r) >= {"query", "expected_route", "lang", "type"} for r in rows)
 

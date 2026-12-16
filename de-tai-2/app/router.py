@@ -17,19 +17,24 @@ from pydantic import BaseModel, Field
 
 from app.prompts import RouterPrompt, load_router_prompt
 
-Route = Literal["rag", "general"]
+Route = Literal["rag", "general", "action"]
 
 
 class RouteDecision(BaseModel):
     """Structured output of the router.
 
     Attributes:
-        route: ``rag`` for internal handbook questions, ``general`` for everything else.
+        route: ``rag`` for internal knowledge (handbook, documents, Confluence, Jira status),
+            ``action`` for requests to do something in Jira (create a ticket, estimate effort,
+            weekly report), ``general`` for everything else.
         confidence: How sure the router is, from 0 to 1.
         reason: One short sentence explaining the decision.
     """
 
-    route: Route = Field(description="'rag' for Tekora internal handbook questions, else 'general'")
+    route: Route = Field(
+        description="'rag' for Tekora internal knowledge questions, 'action' to create a Jira "
+        "ticket / estimate effort / write the weekly report, else 'general'"
+    )
     confidence: float = Field(ge=0.0, le=1.0, description="Confidence from 0 to 1")
     reason: str = Field(description="One short sentence explaining the decision")
 
@@ -132,7 +137,50 @@ _RAG_KEYWORDS = (
     "danh gia",
     "thu viec",
     "hoan tien",
+    "jira",
+    "ticket",
+    "confluence",
+    "deploy",
+    "rollback",
+    "release",
+    "runbook",
+    "freeze",
+    "api guideline",
+    "learning budget",
+    "benefit",
+    "budget",
+    "trien khai",
+    "phuc loi",
 )
+# Requests to act in Jira (Action Agent, FR-17). Checked before the RAG keywords.
+_ACTION_KEYWORDS = (
+    "create a ticket",
+    "create ticket",
+    "create a jira",
+    "create an issue",
+    "open a ticket",
+    "file a bug",
+    "log a bug",
+    "raise a ticket",
+    "make a ticket",
+    "tao ticket",
+    "tao mot ticket",
+    "tao task",
+    "tao issue",
+    "tao bug",
+    "mo ticket",
+    "estimate",
+    "story point",
+    "how long will it take",
+    "uoc luong",
+    "mat bao lau",
+    "weekly report",
+    "status report",
+    "report for this week",
+    "bao cao tuan",
+    "tong hop tuan",
+)
+_ISSUE_KEY_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")  # Jira key such as DEV-101
 _GENERAL_HINTS = (
     "xin chao",
     "chao ban",
@@ -171,7 +219,13 @@ def keyword_classify(query: str) -> RouteDecision:
         A RouteDecision; confidence reflects how many keywords matched.
     """
     text = f" {_strip_accents(query)} "
-    rag_hits = [k for k in _RAG_KEYWORDS if k in text]
+    action_hits = [k for k in _ACTION_KEYWORDS if k in text]
+    if action_hits:
+        confidence = min(0.95, 0.75 + 0.1 * len(action_hits))
+        return RouteDecision(
+            route="action", confidence=confidence, reason=f"keywords: {action_hits[:3]}"
+        )
+    rag_hits = [k for k in _RAG_KEYWORDS if k in text] + _ISSUE_KEY_RE.findall(query)
     general_hits = [k for k in _GENERAL_HINTS if k in text]
     if rag_hits and len(rag_hits) >= len(general_hits):
         confidence = min(0.95, 0.65 + 0.1 * len(rag_hits))

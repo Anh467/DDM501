@@ -11,7 +11,17 @@ sends ``traceId``, ``sessionId``, ``role`` and ``userId`` either at the top leve
   step: ``router``, ``retrieve``, ``grade_documents``, ``rewrite_query`` (tool status, FR-25)
 * ``TEXT_MESSAGE_START`` / ``TEXT_MESSAGE_CONTENT`` (token by token) / ``TEXT_MESSAGE_END``
 * ``RUN_FINISHED`` whose ``result`` carries route, label, confidence, reason, sources,
-  retry_count, prompt_version and trace_id; or ``RUN_ERROR`` with a readable message.
+  retry_count, prompt_version, action, pending_action and trace_id; or ``RUN_ERROR``.
+
+Action Agent approval (FR-18): when a turn pauses before creating a Jira ticket, the run ends
+with ``result.pending_action`` (the ticket preview) and the confirmation text. The client
+answers with a new request on the same thread whose ``forwardedProps.resume`` is
+``{"approved": true | false}``; no user message is needed for that request.
+
+Admin endpoints (called by the Gradio Admin tab, which checks the role): ``GET /admin/sources``,
+``POST /admin/upload`` (PDF / Word / text, ``access`` = all | manager) and ``POST /admin/sync``
+(Jira + Confluence). Like ``/agent``, the backend trusts the front end and must only listen on
+localhost or a private network.
 
 Why not ``ag_ui_langgraph.LangGraphAgent``: its config is fixed when the agent is created, so
 it cannot attach a per-request Langfuse callback (trace_id, user_id), it reports nodes as
@@ -47,12 +57,14 @@ from ag_ui.core import (
     ToolCallStartEvent,
 )
 from ag_ui.encoder import EventEncoder
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app import database
+from app.atlassian import AtlassianError
 from app.config import get_settings
-from app.graph import build_config, build_inputs, get_graph, result_from_state
+from app.graph import build_config, build_inputs, build_resume, get_graph, turn_result
+from app.loaders import SUPPORTED_SUFFIXES, UnsupportedDocumentError, safe_filename
 
 logger = logging.getLogger(__name__)
 
@@ -62,19 +74,31 @@ STATUS_NODES: dict[str, str] = {
     "retrieve": "Tìm tài liệu nội bộ",
     "grade_documents": "Chấm độ liên quan của tài liệu",
     "rewrite_query": "Viết lại câu hỏi và tìm lại",
+    "plan_action": "Lập kế hoạch hành động Jira",
+    "run_action": "Thực hiện trên Jira",
 }
 # Nodes whose LLM tokens are streamed to the user as the answer.
-ANSWER_NODES = frozenset({"general_agent", "rag_agent", "clarify"})
+ANSWER_NODES = frozenset({"general_agent", "rag_agent", "clarify", "run_action"})
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Ingest the handbook at startup so the first question is fast (idempotent)."""
+    """Ingest the handbook and documents at startup, then sync Jira/Confluence in background."""
     try:
         database.ingest()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Ingest at startup failed: %s", exc)
+    task = asyncio.create_task(asyncio.to_thread(_startup_sync))
     yield
+    task.cancel()
+
+
+def _startup_sync() -> None:
+    try:
+        database.sync_atlassian()
+    except Exception as exc:  # noqa: BLE001 - Jira/Confluence must never block the chat
+        logger.warning("Jira/Confluence sync at startup failed: %s", exc)
 
 
 app = FastAPI(title="DevMate Agent API", version="1.0.0", lifespan=lifespan)
@@ -91,7 +115,8 @@ def request_props(run_input: RunAgentInput) -> dict[str, Any]:
         run_input: Parsed AG-UI request.
 
     Returns:
-        ``trace_id``, ``session_id``, ``role`` and ``user_id`` with defaults filled in.
+        ``trace_id``, ``session_id``, ``role``, ``user_id`` with defaults filled in, and
+        ``resume`` (``{"approved": bool}`` or None).
     """
     props: dict[str, Any] = {}
     for source in (run_input.model_extra or {}, run_input.forwarded_props or {}):
@@ -102,6 +127,7 @@ def request_props(run_input: RunAgentInput) -> dict[str, Any]:
         "session_id": str(props.get("session_id") or run_input.thread_id),
         "role": database.normalize_role(props.get("role")),
         "user_id": str(props.get("user_id") or "anonymous"),
+        "resume": props["resume"] if isinstance(props.get("resume"), dict) else None,
     }
 
 
@@ -166,6 +192,13 @@ def finalize_trace(props: dict[str, Any], result: dict[str, Any]) -> None:
         "router_prompt_version": result["prompt_version"],
         "role": props["role"],
     }
+    if result.get("route") == "action":
+        action = result.get("action") or {}
+        pending = result.get("pending_action") or {}
+        metadata["action_tool"] = action.get("tool") or pending.get("tool")
+        metadata["action_status"] = "awaiting_approval" if pending else action.get("status")
+        if action.get("key"):
+            metadata["jira_key"] = action["key"]
     tags = [
         "devmate",
         f"role:{props['role']}",
@@ -214,6 +247,12 @@ def _step_result(node: str, output: Any) -> dict[str, Any]:
         return {"relevant": [d.get("section_id") for d in out.get("relevant_documents", [])]}
     if node == "rewrite_query":
         return {"search_query": out.get("search_query"), "retry_count": out.get("retry_count")}
+    if node == "plan_action":
+        plan = out.get("action_plan") or {}
+        keys = ("tool", "summary", "issue_type", "estimate_days", "story_points")
+        return {k: plan.get(k) for k in keys}
+    if node == "run_action":
+        return dict(out.get("action") or {})
     return {}
 
 
@@ -240,7 +279,8 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
     yield RunStartedEvent(thread_id=thread_id, run_id=run_id)
 
     query = last_user_text(run_input)
-    if not query:
+    resume = props["resume"]
+    if not query and resume is None:
         yield RunErrorEvent(message="Câu hỏi trống / empty message.", code="EMPTY_MESSAGE")
         return
 
@@ -257,10 +297,27 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
     started = False
     open_steps: dict[str, str] = {}
 
+    def start_text() -> Any | None:
+        nonlocal started
+        if started:
+            return None
+        started = True
+        return TextMessageStartEvent(message_id=message_id, role="assistant")
+
     try:
-        async for event in app_graph.astream_events(
-            build_inputs(query, props["role"]), config, version="v2"
-        ):
+        if resume is not None:
+            snapshot = await app_graph.aget_state(config)
+            if not snapshot.next:
+                yield RunErrorEvent(
+                    message="Không có hành động nào đang chờ xác nhận / nothing to confirm.",
+                    code="NOTHING_TO_RESUME",
+                )
+                return
+            query = snapshot.values.get("query", "")
+            inputs: Any = build_resume(bool(resume.get("approved")))
+        else:
+            inputs = build_inputs(query, props["role"])
+        async for event in app_graph.astream_events(inputs, config, version="v2"):
             kind, name, node = event["event"], event.get("name", ""), _node_of(event)
             is_node_run = name == node  # the node itself, not a runnable inside it
 
@@ -275,7 +332,7 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
                     tool_call_id=call_id, delta=json.dumps(args, ensure_ascii=False)
                 )
 
-            elif kind == "on_chain_end" and is_node_run and event["run_id"] in open_steps:
+            if kind == "on_chain_end" and is_node_run and event["run_id"] in open_steps:
                 call_id = open_steps.pop(event["run_id"])
                 yield ToolCallEndEvent(tool_call_id=call_id)
                 result = _step_result(node, event["data"].get("output"))
@@ -285,12 +342,11 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
                     content=json.dumps(result, ensure_ascii=False),
                 )
 
-            elif kind == "on_chat_model_stream" and node in ANSWER_NODES:
+            if kind == "on_chat_model_stream" and node in ANSWER_NODES:
                 delta = _chunk_text(event["data"].get("chunk"))
                 if delta:
-                    if not started:
-                        started = True
-                        yield TextMessageStartEvent(message_id=message_id, role="assistant")
+                    if opening := start_text():
+                        yield opening
                     streamed += delta
                     yield TextMessageContentEvent(message_id=message_id, delta=delta)
 
@@ -303,16 +359,20 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
                 if not streamed and not remainder:
                     remainder = response
                 if remainder:
-                    if not started:
-                        started = True
-                        yield TextMessageStartEvent(message_id=message_id, role="assistant")
+                    if opening := start_text():
+                        yield opening
                     streamed += remainder
                     yield TextMessageContentEvent(message_id=message_id, delta=remainder)
 
+        state = await app_graph.aget_state(config)
+        result = {**turn_result(state), "trace_id": props["trace_id"]}
+        if result["pending_action"] and result["response"]:
+            # paused before creating a ticket: send the confirmation question as the answer
+            if opening := start_text():
+                yield opening
+            yield TextMessageContentEvent(message_id=message_id, delta=result["response"])
         if started:
             yield TextMessageEndEvent(message_id=message_id)
-        state = await app_graph.aget_state(config)
-        result = {**result_from_state(state.values), "trace_id": props["trace_id"]}
         finalize_trace(props, result)
         if result["route"] == "rag" and not result["needs_clarification"] and callbacks:
             schedule_judge(props["trace_id"], query, state.values.get("context", ""), result)
@@ -344,6 +404,65 @@ async def agent_endpoint(run_input: RunAgentInput, request: Request) -> Streamin
             yield encoder.encode(event)
 
     return StreamingResponse(body(), media_type=encoder.get_content_type())
+
+
+@app.get("/admin/sources")
+def admin_sources() -> dict[str, Any]:
+    """Chunks per source in the knowledge base and the Jira/Confluence mode."""
+    settings = get_settings()
+    return {
+        "sources": database.list_sources(),
+        "atlassian_mode": "cloud" if settings.atlassian_enabled else "mock",
+        "atlassian_url": settings.atlassian_url,
+        "jira_project": settings.jira_project_key,
+        "confluence_spaces": list(settings.confluence_spaces),
+        "confluence_manager_spaces": list(settings.confluence_manager_spaces),
+    }
+
+
+@app.post("/admin/sync")
+async def admin_sync() -> dict[str, Any]:
+    """Sync Jira issues and Confluence pages into the knowledge base now."""
+    try:
+        return await asyncio.to_thread(database.sync_atlassian)
+    except AtlassianError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/admin/upload")
+async def admin_upload(
+    files: list[UploadFile] = File(...),  # noqa: B008 - FastAPI dependency declaration
+    access: str = Form("all"),
+) -> dict[str, Any]:
+    """Save PDF / Word / text files into ``DOCS_DIR`` and index them.
+
+    ``access=manager`` stores the files under ``manager/`` so only managers and admins can
+    retrieve them. Each file is reported separately; one bad file does not stop the others.
+    """
+    if access not in (database.ACCESS_ALL, database.ACCESS_MANAGER):
+        raise HTTPException(status_code=400, detail="access must be 'all' or 'manager'")
+    folder = get_settings().docs_dir / ("manager" if access == database.ACCESS_MANAGER else "")
+    folder.mkdir(parents=True, exist_ok=True)
+    report = []
+    for upload in files:
+        name = safe_filename(upload.filename or "document")
+        if not name.lower().endswith(SUPPORTED_SUFFIXES):
+            report.append({"file": name, "ok": False, "error": "unsupported file type"})
+            continue
+        data = await upload.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            report.append({"file": name, "ok": False, "error": "file larger than 20 MB"})
+            continue
+        path = folder / name
+        path.write_bytes(data)
+        try:
+            result = await asyncio.to_thread(database.ingest_file, path)
+        except UnsupportedDocumentError as exc:
+            path.unlink(missing_ok=True)
+            report.append({"file": name, "ok": False, "error": str(exc)})
+            continue
+        report.append({"file": name, "ok": True, **result})
+    return {"files": report}
 
 
 @app.get("/health")

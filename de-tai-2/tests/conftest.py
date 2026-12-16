@@ -1,13 +1,16 @@
 """Shared fixtures: every test runs offline unless it is marked ``llm``.
 
 The environment is fixed before any ``app`` module is imported: fake LLM, hashing
-embeddings, local router prompt and a temporary Chroma directory.
+embeddings, local router prompt, a temporary Chroma directory, an empty documents folder and
+the Jira/Confluence JSON simulator copied to a temporary folder (no real Atlassian calls).
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +23,11 @@ if not _REAL_KEY:
         or ""
     )
 
+_MOCK_DIR = tempfile.mkdtemp(prefix="devmate-atlassian-")
+for _seed in (Path(__file__).resolve().parent.parent / "data" / "mock_atlassian").glob("*.json"):
+    if _seed.name != "jira_created.json":
+        shutil.copy(_seed, _MOCK_DIR)
+
 os.environ.update(
     {
         "LLM_PROVIDER": "fake",
@@ -29,6 +37,14 @@ os.environ.update(
         "CHROMA_DIR": tempfile.mkdtemp(prefix="devmate-chroma-"),
         "LANGFUSE_PUBLIC_KEY": "",
         "LANGFUSE_SECRET_KEY": "",
+        "DOCS_DIR": tempfile.mkdtemp(prefix="devmate-docs-"),
+        "ATLASSIAN_URL": "",
+        "ATLASSIAN_EMAIL": "",
+        "ATLASSIAN_API_TOKEN": "",
+        "ATLASSIAN_MOCK_DIR": _MOCK_DIR,
+        "JIRA_PROJECT_KEY": "DEV",
+        "CONFLUENCE_SPACES": "ENG,HR",
+        "CONFLUENCE_MANAGER_SPACES": "MGMT",
     }
 )
 
