@@ -24,7 +24,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, ConfigDict
 
-from app.prompts import GRADER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT
+from app.prompts import CONTEXTUALIZE_SYSTEM_PROMPT, GRADER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT
 from app.router import RouteDecision, detect_language, keyword_classify
 
 _STOP = frozenset(
@@ -79,6 +79,35 @@ def default_grade(question: str, document: str) -> bool:
     return False
 
 
+_FOLLOW_UP = (
+    "do",
+    "that",
+    "it",
+    "no",
+    "vay",
+    "thi sao",
+    "y toi la",
+    "con ",
+    "the con",
+    "what about",
+)
+
+
+def default_contextualize(prompt: str) -> str:
+    """Offline follow-up resolution: short or referring messages get the last user question."""
+    conversation, _, latest = prompt.partition("\n\nLatest message:\n")
+    users = [
+        line.removeprefix("User: ")
+        for line in conversation.splitlines()
+        if line.startswith("User: ")
+    ]
+    plain = f" {_strip_accents(latest)} "
+    refers = any(f" {w} " in plain or f" {w}" in plain for w in _FOLLOW_UP)
+    if users and (refers or len(latest.split()) <= 4):
+        return f"{users[-1]} {latest}".strip()
+    return latest.strip()
+
+
 def default_rewrite(question: str) -> str:
     """Translate common Vietnamese policy words to English keywords."""
     plain = _strip_accents(question)
@@ -106,27 +135,90 @@ _ACTION_PREFIX_RE = re.compile(
 )
 
 
+_KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
+_ME = ("cho toi", "cho minh", "to me", "chinh toi", "myself", "cua toi", "cua minh", "my ")
+_NAME_RE = re.compile(r"\b(?:cho|to)\s+((?:[A-ZĐ][\w]+\s?){1,3})")
+_COMMENT_RE = re.compile(r"(?:comment|bình luận|ghi chú)[^:]*:\s*(.+)$", re.IGNORECASE)
+
+
+def _offline_status(plain: str) -> str:
+    """Target status named in an accent-free request, or ''."""
+    if any(k in plain for k in ("in progress", "dang lam", "dang xu ly")):
+        return "In Progress"
+    if any(k in plain for k in ("done", "xong", "hoan thanh", "dong ", "close", "resolve")):
+        return "Done"
+    if any(k in plain for k in ("to do", "todo", "mo lai", "reopen", "dang mo", "open")):
+        return "To Do"
+    return ""
+
+
 def default_action_plan(query: str) -> dict[str, Any]:
-    """Keyword planner of the Action Agent: tool, title, type and a size-based estimate."""
+    """Keyword planner of the Action Agent: tool, ticket key, changes and an estimate."""
     plain = _strip_accents(query)
+    key_match = _KEY_RE.search(query)
+    issue_key = key_match.group(1).upper() if key_match else ""
+    ticket_word = issue_key or any(w in plain for w in ("ticket", "bug", "task", "issue"))
     if any(k in plain for k in ("estimate", "uoc luong", "story point", "mat bao lau", "how long")):
         tool = "estimate_effort"
     elif any(k in plain for k in ("report", "bao cao", "tong hop tuan")):
         tool = "weekly_report"
+    elif ticket_word and any(k in plain for k in ("xoa ", "delete", "remove")):
+        tool = "delete_ticket"
+    elif any(k in plain for k in ("liet ke", "danh sach", "list ", "my ticket", "my bug")) or (
+        ticket_word and any(k in plain for k in ("cua toi", "cua minh", "nao dang"))
+    ):
+        tool = "list_tickets"
+    elif any(
+        k in plain
+        for k in (
+            "assign",
+            "gan ",
+            "giao ",
+            "chuyen",
+            "move",
+            "dong ",
+            "close",
+            "priority",
+            "comment",
+            "binh luan",
+            "reopen",
+            "mo lai",
+        )
+    ) and not any(k in plain for k in ("tao ", "create", "open a", "log a", "file a")):
+        tool = "update_ticket"
     else:
         tool = "create_ticket"
+
+    assignee = ""
+    if any(k in plain for k in ("unassign", "bo gan", "go assign")):
+        assignee = "unassigned"
+    elif any(k in plain for k in _ME):
+        assignee = "me"
+    elif tool in ("update_ticket", "list_tickets") and (name := _NAME_RE.search(query)):
+        assignee = name.group(1).strip()
+    priority = next(
+        (p for p in ("Highest", "High", "Medium", "Lowest", "Low") if p.lower() in plain), ""
+    )
+    comment = _COMMENT_RE.search(query)
+
     summary = _ACTION_PREFIX_RE.sub("", query).strip(" .:") or query.strip()
     summary = summary[:1].upper() + summary[1:]
     bug = any(k in plain for k in ("bug", "loi", "crash", "fix", "sua", "broken", "error"))
     words = len(re.findall(r"\w+", summary))
     days = float(min(13, max(1, words // 3)))
     points = next(p for p in (1, 2, 3, 5, 8, 13) if p >= days)
+    list_type = "Bug" if "bug" in plain else ""
     return {
         "tool": tool,
+        "issue_key": issue_key,
         "summary": summary[:120],
         "description": f"Requested via DevMate: {query.strip()}\n"
         "- Acceptance criteria: the change is implemented, tested and reviewed",
-        "issue_type": "Bug" if bug else "Task",
+        "issue_type": list_type if tool == "list_tickets" else ("Bug" if bug else "Task"),
+        "assignee": assignee if tool in ("update_ticket", "list_tickets") else "",
+        "status": _offline_status(plain) if tool in ("update_ticket", "list_tickets") else "",
+        "priority": priority if tool == "update_ticket" else "",
+        "comment": comment.group(1).strip() if comment and tool == "update_ticket" else "",
         "estimate_days": days,
         "story_points": points,
         "rationale": "Offline estimate based on the size of the request.",
@@ -189,6 +281,8 @@ class FakeChatModel(BaseChatModel):
     def _answer(self, messages: list[BaseMessage]) -> str:
         system = _text(messages[0]) if messages and messages[0].type == "system" else ""
         question = _text(messages[-1])
+        if system.startswith(CONTEXTUALIZE_SYSTEM_PROMPT[:40]):
+            return default_contextualize(question)
         if system.startswith(REWRITE_SYSTEM_PROMPT[:40]):
             return (self.rewrite_fn or default_rewrite)(question)
         if system.startswith(GRADER_SYSTEM_PROMPT[:40]):

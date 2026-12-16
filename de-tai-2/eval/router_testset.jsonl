@@ -118,3 +118,10 @@
 {"query": "Ngân sách học tập mỗi năm của kỹ sư là bao nhiêu?", "expected_route": "rag", "lang": "vi", "type": "confluence"}
 {"query": "What pagination style must our public APIs use?", "expected_route": "rag", "lang": "en", "type": "confluence"}
 {"query": "How do I estimate the time complexity of a recursive function?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "Assign bug này cho chính tôi", "expected_route": "action", "lang": "vi", "type": "followup"}
+{"query": "Chuyển DEV-104 sang Done", "expected_route": "action", "lang": "vi", "type": "easy"}
+{"query": "Xoá ticket DEV-107", "expected_route": "action", "lang": "vi", "type": "easy"}
+{"query": "Move DEV-103 to In Progress and assign it to Le Hoa", "expected_route": "action", "lang": "en", "type": "easy"}
+{"query": "Liệt kê các bug đang mở của tôi", "expected_route": "action", "lang": "vi", "type": "easy"}
+{"query": "Add a comment to DEV-101: fixed on staging", "expected_route": "action", "lang": "en", "type": "easy"}
+{"query": "Who is assigned to DEV-101?", "expected_route": "rag", "lang": "en", "type": "confusable"}

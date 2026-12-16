@@ -21,8 +21,9 @@ ruff check .                    # must pass before every merge
   response. Router = structured output, labels `rag` / `general`. Graph compiled with `MemorySaver`.
 - UI label on every answer: `[Routed via General Agent]` / `[Routed via RAG Agent]` /
   `[Routed via Action Agent]` (extension FR-17).
-- Ticket creation always goes through the approval interrupt (FR-18); never create a Jira
-  issue without the user's confirmation. Tests never call a real Atlassian site.
+- Every Jira write (create, update, delete) goes through the approval interrupt (FR-18); never
+  change Jira without the user's confirmation; only managers/admins may delete. Tests never
+  call a real Atlassian site.
 - Langfuse **v2** only: image `langfuse/langfuse:2`, SDK `langfuse<3`. This forces
   LangChain 0.3 / LangGraph 0.6 (SDK v2 imports `langchain.callbacks`). Do not upgrade.
 - Trace metadata must contain `user_id`, `session_id`, `tags`, `route_taken`.

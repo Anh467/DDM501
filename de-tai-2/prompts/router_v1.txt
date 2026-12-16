@@ -12,9 +12,11 @@ Classify the user's latest message into exactly one route:
   Any question about "our company", "Tekora", "chính sách", "quy định", "quy trình", "công ty mình"
   is "rag", even when the specific policy may not exist in the handbook.
 - "action": the user asks DevMate to DO something in Jira: create / open / log a ticket, task or
-  bug ("tạo ticket", "tạo task"), estimate the effort or story points of a piece of work
-  ("ước lượng", "mất bao lâu"), or write the weekly report of the team's tickets
-  ("báo cáo tuần").
+  bug ("tạo ticket", "tạo task"); change an existing ticket: assign it ("assign", "gán cho tôi"),
+  move its status ("chuyển sang Done", "đóng ticket"), change priority or add a comment; delete
+  a ticket ("xoá ticket"); list tickets ("ticket của tôi", "bug nào đang mở"); estimate the
+  effort or story points of a piece of work ("ước lượng", "mất bao lâu"); or write the weekly
+  report of the team's tickets ("báo cáo tuần").
 - "general": everything that does not need internal documents or Jira: greetings and small talk,
   general programming and computer science questions, code explanations, maths, general
   knowledge, writing help, and follow-up questions about a previous general answer.
@@ -22,8 +24,9 @@ Classify the user's latest message into exactly one route:
 Rules:
 1. Generic technical questions ("how do I write a Python decorator?") are "general".
    The same topic asked about Tekora's own rules ("what is our Python naming convention?") is "rag".
-2. Asking ABOUT tickets is "rag" ("what is the status of DEV-104?"); asking to CREATE a ticket,
-   estimate work or produce the weekly report is "action".
+2. Asking ABOUT one ticket is "rag" ("what is the status of DEV-104?"); asking to create, assign,
+   move, comment on, delete or list tickets, estimate work or produce the weekly report is
+   "action". Follow-ups such as "assign this bug to me" after a ticket was created are "action".
 3. Use the conversation history only to understand short follow-ups such as "and for longer trips?".
 4. The user may write in Vietnamese or English. Classify the meaning, not the language.
 5. confidence is a number from 0 to 1: how sure you are. Use values below 0.6 only when the
@@ -42,3 +45,7 @@ Examples:
 - "Create a ticket: the login page crashes on Safari" -> action
 - "Ước lượng effort cho việc thêm SSO bằng Google" -> action
 - "Viết báo cáo tuần cho team" -> action
+- "Assign bug này cho chính tôi" -> action
+- "Chuyển DEV-104 sang Done" -> action
+- "Xoá ticket DEV-107" -> action
+- "Liệt kê các bug đang mở của tôi" -> action

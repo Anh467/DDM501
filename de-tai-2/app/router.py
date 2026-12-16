@@ -187,6 +187,57 @@ _ACTION_KEYWORDS = (
     "report for this week",
     "bao cao tuan",
     "tong hop tuan",
+    # changes to existing tickets
+    "assign",
+    "gan ticket",
+    "gan bug",
+    "gan task",
+    "giao ticket",
+    "giao bug",
+    "giao task",
+    "xoa ticket",
+    "xoa bug",
+    "xoa task",
+    "delete ticket",
+    "delete the ticket",
+    "delete this ticket",
+    "remove the ticket",
+    "close ticket",
+    "close the ticket",
+    "dong ticket",
+    "dong bug",
+    "move ticket",
+    "chuyen ticket",
+    "chuyen bug",
+    "chuyen trang thai",
+    "doi trang thai",
+    "doi priority",
+    "set priority",
+    "add a comment",
+    "them comment",
+    "them binh luan",
+    # listing tickets
+    "my tickets",
+    "my bugs",
+    "ticket cua toi",
+    "bug cua toi",
+    "task cua toi",
+    "danh sach ticket",
+    "liet ke ticket",
+    "liet ke bug",
+    "liet ke cac ticket",
+    "liet ke cac bug",
+    "liet ke cac task",
+    "bug dang mo",
+    "ticket dang mo",
+    "task dang mo",
+    "list tickets",
+    "list bugs",
+)
+# "gán DEV-12 cho An", "xoá DEV-12", "move DEV-12 to Done": a verb followed by a ticket key
+_ACTION_ON_KEY_RE = re.compile(
+    r"\b(gan|giao|assign|xoa|delete|remove|dong|close|reopen|mo lai|chuyen|move|comment|"
+    r"binh luan)\b[^.?!]{0,25}\b[a-z][a-z0-9]+-\d+\b"
 )
 _ISSUE_KEY_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")  # Jira key such as DEV-101
 _GENERAL_HINTS = (
@@ -228,6 +279,7 @@ def keyword_classify(query: str) -> RouteDecision:
     """
     text = f" {_strip_accents(query)} "
     action_hits = [k for k in _ACTION_KEYWORDS if k in text]
+    action_hits += [m.group(1) for m in _ACTION_ON_KEY_RE.finditer(text)]
     if action_hits:
         confidence = min(0.95, 0.75 + 0.1 * len(action_hits))
         return RouteDecision(

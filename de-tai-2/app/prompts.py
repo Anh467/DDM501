@@ -30,14 +30,24 @@ Keep answers concise; use Markdown code blocks for code."""
 
 RAG_SYSTEM_PROMPT = """You are DevMate, the internal knowledge assistant of Tekora Software.
 Answer ONLY using the provided retrieved context below. Do not use outside knowledge and do not
-guess. If the context does not contain the answer, say that the handbook has no information about
-it.
+guess.
+Read the question generously: users write with typos, abbreviations and mixed Vietnamese/English
+("follow code review dự mình" means "our code review process"). When the context covers the topic
+the user is asking about, answer by summarising the relevant rules from it, even if the wording
+differs. Say that the internal documents have no information only when the context is about other
+topics.
 Cite the section IDs you used in square brackets right after the facts they support, for example
 "The per diem is $150 per day [SEC-01]."
 Always reply in the same language as the user's question (Vietnamese or English).
 
 Retrieved context:
 {context}"""
+
+CONTEXTUALIZE_SYSTEM_PROMPT = """You turn the user's latest message into a standalone question for a
+search over Tekora's internal documents and Jira. Use the conversation to resolve references such
+as "quy trình đó", "that one", "còn trường hợp ... thì sao", "ý tôi là ...". Keep the user's
+language and any ticket keys. If the latest message is already a complete question, return it
+unchanged. Return only the question."""
 
 GRADER_SYSTEM_PROMPT = """You grade whether a retrieved document chunk is relevant to a user
 question about Tekora's internal handbook. Answer relevant=true if the chunk contains
@@ -67,18 +77,31 @@ CLARIFY_MESSAGES = {
 
 SOURCES_LABEL = {"vi": "Nguồn", "en": "Sources"}
 
-ACTION_SYSTEM_PROMPT = """You are the Action Agent of DevMate at Tekora Software. Turn the user's
-request into one Jira action:
-- tool="create_ticket" when they ask to create / open / log a ticket, task or bug;
-- tool="estimate_effort" when they ask how long some work takes or how many story points;
-- tool="weekly_report" when they ask for the weekly / status report of the team.
-summary: a short imperative ticket title (max 12 words) in the user's language, or the work being
-estimated. description: 2-5 lines with context and acceptance criteria as "- " bullet points.
-issue_type: "Bug" for defects, "Story" for user-facing features, otherwise "Task".
-estimate_days: realistic effort in engineer-days (0.5 to 30) for one mid-level engineer, including
-tests and code review. story_points: the closest Fibonacci value (1, 2, 3, 5, 8, 13).
-rationale: one sentence explaining the estimate, in the user's language.
-For weekly_report fill the other fields with short placeholders."""
+ACTION_SYSTEM_PROMPT = """You are the Action Agent of DevMate at Tekora Software.
+The Jira project is {project}. Turn the user's latest message into exactly one action:
+- "create_ticket": create / open / log a NEW ticket, task or bug.
+- "update_ticket": change an EXISTING ticket: assign it ("assign", "gán", "giao cho"), move its
+  status ("move to In Progress", "đóng", "chuyển sang Done"), change its priority, or add a comment.
+  Several changes in one message go into one update_ticket.
+- "delete_ticket": delete / remove an existing ticket ("xoá ticket", "delete DEV-12").
+- "list_tickets": list or find tickets ("my tickets", "bug nào đang mở", "ticket của An").
+- "estimate_effort": how long some work takes or how many story points.
+- "weekly_report": the weekly / status report of the team.
+Never create a ticket when the user refers to one that already exists ("this bug", "ticket vừa
+tạo", "DEV-12"): that is update_ticket or delete_ticket.
+issue_key: the key the user names (e.g. {project}-12); when they say "this ticket" / "bug vừa tạo",
+use the latest {project} key in the recent conversation; otherwise "".
+assignee: "me" when the user means themselves ("cho tôi", "cho mình", "to me"), a person's name,
+"unassigned" to remove the assignee, or "" for no change. For list_tickets it filters by assignee.
+status: target status for update_ticket or a filter for list_tickets ("To Do", "In Progress",
+"Done"...), "" otherwise. priority: Highest, High, Medium, Low or Lowest, "" for no change.
+comment: the comment text to add, "" otherwise.
+For create_ticket: summary = short imperative title (max 12 words) in the user's language;
+description = 2-5 lines of context and acceptance criteria as "- " bullets; issue_type = "Bug" for
+defects, "Story" for user-facing features, otherwise "Task". For list_tickets issue_type is a filter
+("" = any type). For estimate_effort: estimate_days = realistic effort in engineer-days (0.5-30) for
+one mid-level engineer incl. tests and review; story_points = closest Fibonacci (1-13); rationale =
+one sentence in the user's language. Leave fields that do not apply to the chosen tool empty."""
 
 ACTION_MESSAGES = {
     "confirm": {
@@ -112,6 +135,94 @@ ACTION_MESSAGES = {
     "report_empty": {
         "vi": "Không có ticket nào của project {project} được cập nhật trong 7 ngày qua.",
         "en": "No ticket of project {project} was updated in the last 7 days.",
+    },
+    "confirm_update": {
+        "vi": "Mình sẽ cập nhật ticket **{key}** như dưới đây. Bấm **Xác nhận** để áp dụng hoặc "
+        "**Huỷ** để bỏ qua.",
+        "en": "I will update ticket **{key}** as shown below. Click **Confirm** to apply or "
+        "**Cancel** to skip.",
+    },
+    "confirm_delete": {
+        "vi": "Mình sẽ **xoá vĩnh viễn** ticket **{key}** trên Jira, không khôi phục được. Bấm "
+        "**Xác nhận** để xoá hoặc **Huỷ** để giữ lại.",
+        "en": "I will **permanently delete** ticket **{key}** in Jira; this cannot be undone. "
+        "Click **Confirm** to delete or **Cancel** to keep it.",
+    },
+    "updated": {
+        "vi": "Đã cập nhật **{key}**: {changes} ({url}).",
+        "en": "Updated **{key}**: {changes} ({url}).",
+    },
+    "deleted": {
+        "vi": "Đã xoá ticket **{key}**: {summary}.",
+        "en": "Deleted ticket **{key}**: {summary}.",
+    },
+    "cancelled_change": {
+        "vi": "Đã huỷ, ticket {key} không thay đổi.",
+        "en": "Cancelled, ticket {key} was not changed.",
+    },
+    "failed_write": {
+        "vi": "Không thực hiện được trên Jira: {error}",
+        "en": "Jira refused the change: {error}",
+    },
+    "need_key": {
+        "vi": "Bạn muốn thao tác trên ticket nào? Hãy ghi rõ mã ticket, ví dụ {project}-12.",
+        "en": "Which ticket do you mean? Please give its key, e.g. {project}-12.",
+    },
+    "not_found": {
+        "vi": "Không tìm thấy ticket {key} trên Jira (có thể đã bị xoá hoặc bạn không có quyền).",
+        "en": "Ticket {key} was not found in Jira (deleted, or no permission).",
+    },
+    "no_change": {
+        "vi": "Bạn muốn thay đổi gì trên {key}? Ví dụ: gán cho tôi, chuyển sang In Progress, "
+        "đổi priority sang High, hoặc thêm bình luận.",
+        "en": "What should change on {key}? E.g. assign it to me, move it to In Progress, set "
+        "priority to High, or add a comment.",
+    },
+    "user_not_found": {
+        "vi": "Không tìm thấy người dùng “{who}” có thể được gán ticket trong project này.",
+        "en": "No assignable user matches “{who}” in this project.",
+    },
+    "no_transition": {
+        "vi": "Ticket {key} không chuyển được sang “{wanted}” từ trạng thái hiện tại. Các trạng "
+        "thái có thể chuyển: {available}. (Một số workflow chỉ cho người được gán chuyển sang "
+        "In Progress: thử “gán {key} cho tôi và chuyển sang {wanted}”.)",
+        "en": "Ticket {key} cannot move to “{wanted}” from its current status. Possible: "
+        "{available}. (Some workflows only let the assignee start work: try “assign {key} to "
+        "me and move it to {wanted}”.)",
+    },
+    "user_ambiguous": {
+        "vi": "Có nhiều người khớp “{who}”: {names}. Bạn ghi rõ họ tên đầy đủ giúp mình.",
+        "en": "Several people match “{who}”: {names}. Please give the full name.",
+    },
+    "partial_status": {
+        "vi": "đã áp dụng các thay đổi khác của {key} nhưng workflow không cho chuyển sang "
+        "“{wanted}”",
+        "en": "the other changes to {key} were applied but the workflow does not allow “{wanted}”",
+    },
+    "bad_priority": {
+        "vi": "Priority “{wanted}” không hợp lệ. Chọn một trong: {available}.",
+        "en": "Priority “{wanted}” is not valid. Use one of: {available}.",
+    },
+    "delete_forbidden": {
+        "vi": "Chỉ Quản lý hoặc Admin mới được xoá ticket. Bạn có thể nhờ quản lý xoá {key}, hoặc "
+        "chuyển nó sang Done.",
+        "en": "Only managers and admins can delete tickets. Ask a manager to delete {key}, or "
+        "move it to Done.",
+    },
+    "jira_no_delete": {
+        "vi": "Tài khoản Jira của DevMate không có quyền xoá ticket {key} (Delete issues). "
+        "Nhờ admin project thêm tài khoản này vào vai trò Administrators, hoặc chuyển "
+        "ticket sang Done.",
+        "en": "DevMate's Jira account lacks the Delete issues permission for {key}. Ask a project "
+        "admin to add it to the Administrators role, or move the ticket to Done.",
+    },
+    "list_title": {
+        "vi": "Ticket project {project} ({count} kết quả, mới cập nhật trước)",
+        "en": "Tickets of project {project} ({count} results, most recently updated first)",
+    },
+    "list_empty": {
+        "vi": "Không có ticket nào của project {project} khớp yêu cầu.",
+        "en": "No ticket of project {project} matches.",
     },
     "report_failed": {
         "vi": "Không đọc được Jira: {error}",

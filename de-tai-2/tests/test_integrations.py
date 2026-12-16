@@ -315,3 +315,75 @@ def test_cloud_issue_status_falls_back_to_category_when_garbled():
     assert _issue(raw, "https://x.atlassian.net")["status"] == "Done"
     raw["fields"]["status"] = {"name": "Thực hiện", "statusCategory": {"key": "new"}}
     assert _issue(raw, "https://x.atlassian.net")["status"] == "Thực hiện"
+
+
+def test_cloud_update_delete_and_search_send_the_right_requests():
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, body, dict(request.url.params)))
+        if request.url.path.endswith("/search/jql"):
+            return httpx.Response(200, json={"issues": [], "isLast": True})
+        if request.url.path.endswith("/myself"):
+            return httpx.Response(200, json={"accountId": "acc-1", "displayName": "Bao"})
+        return httpx.Response(204)
+
+    client = cloud(handler)
+    assert client.find_user("me") == {"account_id": "acc-1", "name": "Bao"}
+    client.update_issue(
+        "DEV-1", assignee_id="acc-1", priority="High", transition_id="31", comment="done"
+    )
+    client.update_issue("DEV-2", assignee_id="")
+    client.delete_issue("DEV-3")
+    client.search_issues(assignee_id='acc"1', status_category="indeterminate", issue_type="Bug")
+    put = calls[1]
+    assert put[:2] == ("PUT", "/rest/api/3/issue/DEV-1")
+    assert put[2] == {"fields": {"assignee": {"accountId": "acc-1"}, "priority": {"name": "High"}}}
+    assert calls[2][:3] == (
+        "POST",
+        "/rest/api/3/issue/DEV-1/transitions",
+        {"transition": {"id": "31"}},
+    )
+    assert calls[3][1] == "/rest/api/3/issue/DEV-1/comment"
+    assert calls[4][2] == {"fields": {"assignee": None}}  # unassign
+    assert calls[5][:2] == ("DELETE", "/rest/api/3/issue/DEV-3")
+    jql = calls[6][2]["jql"]
+    assert 'assignee = "acc\\"1"' in jql and 'statusCategory = "In Progress"' in jql
+    assert jql.startswith("project = DEV AND") and 'issuetype = "Bug"' in jql
+
+
+def test_pick_transition_understands_vietnamese_synonyms():
+    from app.atlassian import pick_transition
+
+    options = [
+        {"id": "11", "name": "Start", "to": "In Progress", "category": "indeterminate"},
+        {"id": "31", "name": "Resolve", "to": "Resolved", "category": "done"},
+    ]
+    assert pick_transition(options, "xong")["id"] == "31"
+    assert pick_transition(options, "Done")["id"] == "31"
+    assert pick_transition(options, "đang làm")["id"] == "11"
+    assert pick_transition(options, "resolved")["id"] == "31"
+    assert pick_transition(options, "Blocked") is None
+
+
+def test_match_person_needs_every_word_and_reports_ambiguity():
+    from app.atlassian import match_person
+
+    people = [
+        {"account_id": "1", "name": "Nguyen Nhat Anh"},
+        {"account_id": "2", "name": "Lê Hoà"},
+        {"account_id": "3", "name": "Le Minh"},
+    ]
+    assert match_person("Nguyen Van Khong Ton Tai", people) is None  # no partial match
+    assert match_person("le hoa", people)["account_id"] == "2"  # accents ignored
+    assert match_person("Le", people) == {"candidates": ["Le Minh", "Lê Hoà"]}
+    assert match_person("Anh", people)["account_id"] == "1"
+
+
+def test_cloud_403_shows_jiras_own_message():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"errorMessages": ["You do not have permission to delete"]})
+
+    with pytest.raises(AtlassianError, match="permission to delete"):
+        cloud(handler).delete_issue("DEV-1")

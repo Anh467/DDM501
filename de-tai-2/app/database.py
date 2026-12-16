@@ -424,13 +424,19 @@ def jira_sections(issues: list[dict[str, Any]]) -> list[Document]:
     return sections
 
 
-def sync_atlassian(client: Any | None = None, force: bool = False) -> dict[str, Any]:
+def sync_atlassian(
+    client: Any | None = None,
+    force: bool = False,
+    sources: tuple[str, ...] = (SOURCE_CONFLUENCE, SOURCE_JIRA),
+) -> dict[str, Any]:
     """Sync Confluence pages and Jira issues into the knowledge base.
 
     Args:
         client: :class:`app.atlassian.Atlassian` implementation; defaults to
             :func:`app.atlassian.get_atlassian` (real site or JSON simulator).
         force: Rebuild the chunks of both sources.
+        sources: Which of ``confluence`` / ``jira`` to sync (e.g. only Jira after a ticket
+            was created).
 
     Each source is synced on its own: if one fails (e.g. the token has Jira but not
     Confluence access) its stored chunks are kept and the other source still syncs.
@@ -442,12 +448,28 @@ def sync_atlassian(client: Any | None = None, force: bool = False) -> dict[str, 
     Raises:
         app.atlassian.AtlassianError: Both sources failed.
     """
-    from app.atlassian import AtlassianError, default_jql, get_atlassian
+    from app.atlassian import AtlassianError, get_atlassian
 
     settings = get_settings()
     atlassian = client or get_atlassian()
     result: dict[str, Any] = {"mode": atlassian.mode}
     errors: list[str] = []
+
+    if SOURCE_CONFLUENCE in sources:
+        _sync_confluence(atlassian, settings, force, result, errors)
+    if SOURCE_JIRA in sources:
+        _sync_jira(atlassian, settings, force, result, errors)
+
+    if errors and len(errors) == len(sources):
+        raise AtlassianError(" · ".join(errors))
+    return result
+
+
+def _sync_confluence(
+    atlassian: Any, settings: Any, force: bool, result: dict[str, Any], errors: list[str]
+) -> None:
+    """Sync Confluence into ``result``; a failure is recorded, not raised."""
+    from app.atlassian import AtlassianError
 
     try:
         spaces = settings.confluence_spaces + settings.confluence_manager_spaces
@@ -460,6 +482,13 @@ def sync_atlassian(client: Any | None = None, force: bool = False) -> dict[str, 
         result[SOURCE_CONFLUENCE] = {"error": str(exc)}
         errors.append(f"Confluence: {exc}")
 
+
+def _sync_jira(
+    atlassian: Any, settings: Any, force: bool, result: dict[str, Any], errors: list[str]
+) -> None:
+    """Sync Jira into ``result``; a failure is recorded, not raised."""
+    from app.atlassian import AtlassianError, default_jql
+
     try:
         issues = atlassian.jira_issues(default_jql(), settings.jira_max_issues)
         result[SOURCE_JIRA] = sync_source(SOURCE_JIRA, jira_sections(issues), force=force)
@@ -467,10 +496,6 @@ def sync_atlassian(client: Any | None = None, force: bool = False) -> dict[str, 
         logger.warning("Jira sync failed: %s", exc)
         result[SOURCE_JIRA] = {"error": str(exc)}
         errors.append(f"Jira: {exc}")
-
-    if len(errors) == 2:
-        raise AtlassianError(" · ".join(errors))
-    return result
 
 
 def list_sources() -> list[dict[str, Any]]:
