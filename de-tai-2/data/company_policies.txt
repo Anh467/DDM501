@@ -1,0 +1,147 @@
+# Tekora Software - Internal Handbook (company_policies.txt)
+#
+# Format: every section starts with "## [SEC-xx] Title" followed by an "Access:" line.
+#   Access: all      -> every employee can read it
+#   Access: manager  -> only Managers and Admins can read it (filtered in the backend)
+# Lines starting with "#" are comments and are not indexed.
+
+## [SEC-01] Business Travel and Expenses
+Access: all
+
+Tekora reimburses reasonable costs for approved business trips. Every trip must be approved by your direct manager in the Travel Portal before you book anything.
+
+Per diem: employees receive a flat per diem of $150 per day for meals, local transport and incidentals. The per diem is paid for every calendar day of the trip, including travel days. No receipts are needed for the per diem itself.
+
+Lodging (hotel / accommodation) is NOT included in the per diem. Lodging is reimbursed separately at the actual cost, up to $250 per night in standard cities and up to $350 per night in high-cost cities (Tokyo, Singapore, San Francisco, New York, London). Book hotels through the Travel Portal whenever possible; if you book elsewhere, keep the itemised hotel invoice.
+
+Flights: economy class for flights under 6 hours, premium economy for longer flights. Personal upgrades are at your own cost.
+
+Claims: submit the expense claim with receipts within 30 days after the trip ends. Claims older than 60 days are not reimbursed. Alcohol, minibar, fines and personal entertainment are never reimbursable.
+
+## [SEC-02] Remote and Hybrid Work
+Access: all
+
+Eligibility: employees may request remote work only after completing 6 months of employment at Tekora (i.e. after probation and the first review). New joiners work onsite during their first 6 months to learn the team and the codebase.
+
+Hybrid model: the standard arrangement is hybrid with a minimum of 2 days onsite per week. Tuesday and Thursday are the default team onsite days unless your team agrees on other days. Core collaboration hours are 10:00 to 16:00 Vietnam time (ICT) on every working day, remote or not.
+
+Fully remote work is an exception and requires approval from your Head of Department and HR, reviewed every 6 months.
+
+Home office: eligible employees receive a one-time home office stipend of $500 for a chair, monitor or desk. Remote work from outside Vietnam for more than 14 days per year requires HR approval because of tax and security rules.
+
+## [SEC-03] Equipment and IT Assets
+Access: all
+
+Engineers (developers, QA, DevOps, data and ML engineers) receive an M3 MacBook Pro (16-inch, 36 GB RAM, 1 TB SSD). Non-engineering staff receive a MacBook Air. Every employee also gets one external 27-inch monitor and a headset.
+
+Refresh cycle: laptops are refreshed every 3 years. An earlier replacement is possible only if the device is broken and cannot be repaired. Request a refresh through the IT Helpdesk portal one month before the 3-year date.
+
+Security rules: full-disk encryption (FileVault) and MFA are mandatory. Do not install unlicensed software. A lost or stolen device must be reported to IT Security within 24 hours.
+
+All equipment remains Tekora property and must be returned on your last working day.
+
+## [SEC-04] Leave and Time Off
+Access: all
+
+Annual leave: full-time employees receive 15 working days of paid annual leave per year, plus 1 extra day for every 2 full years of service, up to a maximum of 20 days.
+
+Sick leave: up to 10 paid sick days per year. A medical certificate is required for absences longer than 2 consecutive days.
+
+Requesting leave: submit leave requests in the HR Portal at least 5 working days in advance for leave of 3 days or more, and 1 working day in advance for shorter leave. Your manager approves or rejects within 2 working days.
+
+Carry-over: up to 5 unused annual leave days can be carried over to the next year and must be used before 31 March.
+
+Parental leave: maternity leave follows Vietnamese law (6 months). Paternity leave is 10 working days, fully paid by Tekora.
+
+## [SEC-05] Software Development Life Cycle (SDLC)
+Access: all
+
+Tekora teams run Scrum with 2-week sprints. Ceremonies: sprint planning (Monday of week 1), daily stand-up at 09:30 (max 15 minutes), backlog refinement (Wednesday of week 1), sprint review and retrospective (Friday of week 2).
+
+Definition of Ready (DoR): a ticket has a clear user story, acceptance criteria, an estimate in story points and no open blocking dependency.
+
+Definition of Done (DoD): code is merged to main through an approved pull request; unit test coverage of new code is at least 80%; the CI pipeline is green; documentation and the changelog are updated; the feature is deployed to staging; and the Product Owner has accepted it.
+
+Branching: trunk-based development. Branch names follow feature/<TICKET-ID>-short-description or fix/<TICKET-ID>-short-description. Releases are tagged with semantic versions (vMAJOR.MINOR.PATCH).
+
+Estimation uses Fibonacci story points (1, 2, 3, 5, 8, 13). Any ticket estimated above 8 points must be split before it enters a sprint.
+
+## [SEC-06] Coding Conventions
+Access: all
+
+Python: follow PEP 8, enforced by ruff with a line length of 100. Type hints are required for all public functions. Docstrings use the Google style. Use snake_case for functions and variables, PascalCase for classes and UPPER_CASE for constants.
+
+TypeScript: ESLint and Prettier are mandatory. Use camelCase for variables and functions, PascalCase for components and types. Avoid the any type.
+
+Commits: use Conventional Commits (feat:, fix:, docs:, refactor:, test:, chore:) and reference the ticket ID, for example "feat(auth): add SSO login [DEV-123]".
+
+Secrets: never commit secrets, API keys or .env files. Use the company vault. Log with the structured logger, never with print, and never log personal data or tokens.
+
+## [SEC-07] Code Review Guidelines
+Access: all
+
+Every change reaches main through a pull request (PR). A PR needs 2 approvals: one from a code owner of the touched module and one from any other engineer. Self-merging without approvals is not allowed.
+
+Size: keep PRs under 400 changed lines. Larger changes must be split or reviewed in a walkthrough meeting.
+
+Reviewer SLA: the first review must happen within 1 business day. If a reviewer cannot meet the SLA they must reassign the PR.
+
+Checklist: correctness, tests, readability, security (input validation, secrets), performance and backward compatibility. Comments marked "nit:" are optional; all other comments must be resolved by the author before merging.
+
+Hotfix exception: during a P1 incident one approval from the incident commander is enough, and a full review must happen within 2 business days after the fix.
+
+## [SEC-08] Incident Management Runbook
+Access: all
+
+Severity levels:
+- P1 (critical): production is down for all customers, data loss, or a security breach. Acknowledge within 15 minutes, 24/7.
+- P2 (high): a major feature is broken or degraded for many customers. Acknowledge within 1 hour during business hours.
+- P3 (medium): a minor feature is broken and a workaround exists. Fix within 5 business days.
+- P4 (low): cosmetic issues. Handle through the normal backlog.
+
+P1 incident procedure: (1) the on-call engineer acknowledges the page in PagerDuty; (2) an Incident Commander (IC) is appointed; (3) open the #inc-p1 Slack war room and a video bridge; (4) post a status update every 30 minutes until resolved; (5) the IC informs Customer Support, who update the public status page; (6) after recovery, write a blameless postmortem within 5 business days with root cause and action items.
+
+On-call: each engineering team runs a weekly on-call rotation (Monday 10:00 to Monday 10:00). Escalate to the Engineering Manager if the issue is not mitigated within 1 hour for P1.
+
+## [SEC-09] Onboarding for New Developers
+Access: all
+
+Week 1: receive your laptop and accounts on day 1, meet your onboarding buddy, complete security training, and set up the development environment following the team README.
+
+Access requests (GitHub, Jira, Confluence, staging) are raised by your manager before your start date; follow up in #it-helpdesk if anything is missing.
+
+Your first pull request should be merged within your first 2 weeks, usually a small bug fix labelled "good-first-issue". By the end of month 1 you should have shadowed one on-call shift. Your probation review happens at the end of month 2.
+
+## [SEC-10] Information Security and AI Tool Usage
+Access: all
+
+Data classification: Public, Internal, Confidential and Restricted. Customer data is Restricted and must never be stored on personal devices or personal cloud accounts.
+
+AI tools: only approved AI tools may be used with company code or documents: DevMate (internal assistant) and GitHub Copilot Business. Never paste Confidential or Restricted data, customer data or credentials into public AI chatbots.
+
+Passwords must be stored in the company password manager. Report phishing emails with the "Report phish" button in your mail client.
+
+## [SEC-11] Salary Bands and Compensation Review
+Access: manager
+
+Monthly gross salary bands for engineering (USD): L1 Junior $800-$1,300; L2 Engineer $1,300-$2,200; L3 Senior $2,200-$3,500; L4 Staff/Lead $3,500-$5,000. Bands are confidential and must not be shared with individual contributors.
+
+Annual compensation review happens in March. The merit increase budget is 8% of the team's total payroll. Managers propose increases in the Compensation Tool by 15 February; increases above 15% for one person need Head of Department approval.
+
+Promotion: promotions are decided in a calibration meeting twice per year (March and September). An employee must have been in the current level for at least 12 months.
+
+## [SEC-12] Performance Management and PIP
+Access: manager
+
+Ratings use a 1-5 scale (1 = does not meet expectations, 3 = meets, 5 = exceptional). Ratings are calibrated across teams before being communicated.
+
+Performance Improvement Plan (PIP): an employee rated 1, or rated 2 twice in a row, is placed on a 60-day PIP with written goals agreed with the HR Business Partner. Managers hold weekly PIP check-ins and document each one. The outcome at day 60 is either successful completion or termination following Vietnamese labour law.
+
+## [SEC-13] Hiring and Headcount Budget
+Access: manager
+
+New headcount must be approved by the Head of Department and Finance during quarterly planning. Backfills for leavers are pre-approved if the salary stays within the same band.
+
+Interview loop: recruiter screen, technical interview, system design (L3 and above), and a culture interview with the hiring manager. Offers above the midpoint of the band need Head of Department approval; offers above the band maximum need CEO approval.
+
+The hiring budget for agencies is capped at 15% of the first-year salary per hire.

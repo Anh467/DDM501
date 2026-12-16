@@ -1,0 +1,36 @@
+# DevMate - fixed dependency list (Python 3.11). Do not upgrade without telling the team.
+# Langfuse SDK v2 imports `langchain.callbacks`, removed in LangChain 1.x, so the whole
+# LangChain stack is pinned to the 0.3 line and LangGraph to 0.6.
+
+# --- Orchestration & LLM ---
+langgraph>=0.6.11,<0.7
+langchain>=0.3.27,<0.4
+langchain-core>=0.3.76,<0.4
+langchain-openai>=0.3.33,<0.4
+langchain-text-splitters>=0.3.11,<0.4
+
+# --- Vector store ---
+langchain-chroma>=0.2.6,<0.3
+chromadb>=1.0,<2
+
+# --- Observability (Lab 4: self-hosted Langfuse v2) ---
+langfuse>=2.60,<3
+
+# --- Backend AG-UI ---
+fastapi>=0.115
+uvicorn[standard]>=0.30
+ag-ui-protocol==1.0.0
+httpx>=0.27
+
+# --- Front end ---
+gradio>=6.0,<7
+
+# --- Auth & config ---
+bcrypt>=4.1
+pyyaml>=6.0
+python-dotenv>=1.0
+pydantic>=2.7
+
+# --- Dev ---
+pytest>=8.0
+ruff>=0.6

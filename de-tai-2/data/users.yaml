@@ -1,0 +1,15 @@
+# Demo accounts (passwords are in README, only bcrypt hashes are stored here).
+# Add accounts with: python -m app.auth add <username> <employee|manager|admin>
+users:
+  an.nv:
+    display_name: Nguyễn Văn An (Dev)
+    role: employee
+    password_hash: $2b$12$FMqf.WbDta0Z4y2j/ib84uh5xKcQKoutg1J6jQMMFp2Vw5ytTEdMG
+  binh.tt:
+    display_name: Trần Thị Bình (PM)
+    role: manager
+    password_hash: $2b$12$J2G/F2CNfS8JMXG611j4f.771TMSK1g2TfGS4NxQr9eOijpDAYPiO
+  admin:
+    display_name: DevMate Admin
+    role: admin
+    password_hash: $2b$12$NxIjEtsfVoXEF1.adLRFbey2M8hB9qI8ZHPcWXlusF3jXWjF20DF2

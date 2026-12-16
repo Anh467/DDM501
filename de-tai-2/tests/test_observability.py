@@ -1,0 +1,124 @@
+"""Lab 4 observability tests (C10, C11, C13, C15, C16)."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app import observability, server
+from app.config import get_settings
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class RecordingClient:
+    """Stand-in for the Langfuse client that records calls."""
+
+    def __init__(self) -> None:
+        self.scores: list[dict[str, Any]] = []
+        self.traces: list[dict[str, Any]] = []
+
+    def score(self, **kwargs: Any) -> None:
+        self.scores.append(kwargs)
+
+    def trace(self, **kwargs: Any) -> Any:
+        self.traces.append(kwargs)
+        return self
+
+    def get_langchain_handler(self, update_parent: bool = False) -> str:
+        return f"handler(update_parent={update_parent})"
+
+    def flush(self) -> None:
+        return None
+
+
+@pytest.fixture()
+def recorder(monkeypatch) -> RecordingClient:
+    client = RecordingClient()
+    monkeypatch.setattr(observability, "get_client", lambda: client)
+    return client
+
+
+def test_new_trace_id_is_valid_uuid4():
+    trace_id = observability.new_trace_id()
+    assert uuid.UUID(trace_id).version == 4
+    assert observability.is_valid_trace_id(trace_id)
+    assert trace_id != observability.new_trace_id()
+
+
+def test_empty_trace_id_does_not_crash(recorder):
+    assert observability.log_feedback("", 1.0) is False
+    assert observability.log_feedback(None, 0.0) is False  # type: ignore[arg-type]
+    assert observability.log_score("not-a-uuid", "helpfulness", 1.0) is False
+    assert recorder.scores == []
+
+
+def test_langfuse_host_points_to_localhost():
+    assert get_settings().langfuse_host == "http://localhost:3000"
+    assert observability.langfuse_host() == "http://localhost:3000"
+
+
+def test_feedback_writes_one_and_zero_to_the_right_trace(recorder):
+    trace_id = observability.new_trace_id()
+    assert observability.log_feedback(trace_id, 1.0)
+    assert observability.log_feedback(trace_id, 0.0)
+    assert [(s["trace_id"], s["name"], s["value"]) for s in recorder.scores] == [
+        (trace_id, "helpfulness", 1.0),
+        (trace_id, "helpfulness", 0.0),
+    ]
+
+
+def test_feedback_rejects_other_values(recorder):
+    with pytest.raises(ValueError):
+        observability.log_feedback(observability.new_trace_id(), 0.5)
+
+
+def test_callback_creates_trace_with_metadata(recorder):
+    trace_id = observability.new_trace_id()
+    handler = observability.get_callback(
+        trace_id, "session-1", "u_abc", tags=["devmate"], metadata={"role": "manager"}
+    )
+    assert handler == "handler(update_parent=True)"
+    trace = recorder.traces[0]
+    assert trace["id"] == trace_id and trace["session_id"] == "session-1"
+    assert trace["user_id"] == "u_abc" and trace["tags"] == ["devmate"]
+
+
+def test_tracing_disabled_returns_no_callback():
+    assert get_settings().langfuse_enabled is False
+    assert observability.get_callback(observability.new_trace_id(), "s", "u") is None
+
+
+def test_server_writes_route_taken_metadata(recorder):
+    props = {"trace_id": observability.new_trace_id(), "role": "employee"}
+    result = {
+        "route": "rag",
+        "confidence": 0.92,
+        "reason": "policy question",
+        "needs_clarification": False,
+        "retry_count": 1,
+        "sources": ["SEC-01"],
+        "prompt_version": "local-v1",
+    }
+    server.finalize_trace(props, result)
+    update = recorder.traces[-1]
+    assert update["id"] == props["trace_id"]
+    assert update["metadata"]["route_taken"] == "rag"
+    assert update["metadata"]["route_confidence"] == 0.92
+    assert "route:rag" in update["tags"] and "router_prompt:local-v1" in update["tags"]
+
+
+def test_docker_compose_uses_required_images():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "image: langfuse/langfuse:2" in compose
+    assert "image: postgres:16-alpine" in compose
+    assert "pgdata:" in compose
+
+
+def test_langfuse_sdk_is_v2():
+    import importlib.metadata
+
+    assert importlib.metadata.version("langfuse").startswith("2.")

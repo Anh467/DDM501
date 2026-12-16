@@ -1,0 +1,154 @@
+# DevMate – Multi-Agent Knowledge Assistant (DDM501 Lab 3 + Lab 4)
+
+*DevMate: A Self-Improving Multi-Agent Knowledge Assistant for Software Enterprises with
+Corrective RAG and Self-Hosted LLM Observability.* Internal assistant of the fictional company
+**Tekora Software**.
+
+
+## Team
+| Member | Part |
+|---|---|
+| Phan Gia Bảo | Knowledge base, router, graph, Corrective RAG, AG-UI backend, router self-improvement |
+| Nhật Anh | UI, Langfuse tracing & feedback, guardrails, auth, evaluation, README |
+
+## Architecture
+```
+Gradio (app/ui.py)  ── AG-UI over HTTP SSE ──►  FastAPI /agent (app/server.py)
+                                                    │  LangGraph (app/graph.py), MemorySaver per session
+                                                    ▼
+   START → router (structured output: route, confidence, reason)
+             ├─ confidence < 0.6 ─► clarify ───────────────────────────────► END
+             ├─ general ─► general_agent (history) ────────────────────────► END
+             └─ rag ─► retrieve (Chroma, role filter) → grade_documents
+                          ▲                               │ relevant → rag_agent (cites [SEC-xx]) → END
+                          └──── rewrite_query ◄───────────┘ none relevant (max 2 rewrites)
+                                                    │
+                                Langfuse v2 (docker compose) ◄─ CallbackHandler: nested spans, cost
+```
+
+| File | Role |
+|---|---|
+| `data/company_policies.txt` | Handbook, 13 sections `[SEC-xx]`, each `Access: all` or `manager` |
+| `app/database.py` | Section parsing, splitter 500/50, persistent Chroma, idempotent `ingest()`, `retrieve(query, k, role)` |
+| `app/router.py` | `RouteDecision` (route, confidence, reason), LLM `classify()`, keyword baseline |
+| `app/prompts.py`, `prompts/` | Agent prompts; router prompt from Langfuse Prompt Management or `prompts/router_v*.txt` |
+| `app/graph.py` | `GraphState`, nodes, Corrective RAG loop, `run_query()` |
+| `app/server.py` | AG-UI endpoint `POST /agent` (SSE), tool status per node |
+| `app/fake_llm.py` | Offline model: everything runs and is tested without an API key |
+| `app/ui.py`, `main.py` | Gradio AG-UI client: streaming, step status, 👍/👎, login, Admin tab |
+| `app/observability.py` | Langfuse v2: trace per turn (pre-generated UUID), nested spans, metadata, scores |
+| `app/judge.py` | LLM-as-judge: `faithfulness` score on every RAG trace |
+| `app/guardrails.py` | PII masking, prompt-injection detection (score `injection`) |
+| `app/auth.py`, `data/users.yaml` | Login with bcrypt hashes, roles employee / manager / admin |
+| `app/dashboard.py` | Admin numbers from the Langfuse API |
+| `scripts/run_eval.py` | Experiments E1–E4 |
+| `tests/mock_agui_server.py` | Mock AG-UI backend for UI development |
+| `scripts/improve_router.py` | Failure cases → router v2 → regression gate → Langfuse |
+| `eval/router_testset.jsonl` | 102 labelled questions (vi/en; easy, confusable, nonexistent policy) |
+
+## Setup
+```bash
+cd de-tai-2
+uv venv -p 3.11 venv            # or: python3.11 -m venv venv
+source venv/bin/activate
+uv pip install -r requirements.txt   # or: pip install -r requirements.txt
+cp .env.example .env                 # add OPENAI_API_KEY (leave empty = offline mode)
+```
+
+### Environment variables
+| Variable | Default | Meaning |
+|---|---|---|
+| `OPENAI_API_KEY` | – | Empty = offline fake model + hashing embeddings |
+| `MODEL_NAME` / `EMBEDDING_MODEL` | `gpt-4o-mini` / `text-embedding-3-small` | Models |
+| `DATA_PATH` / `CHROMA_DIR` | `data/company_policies.txt` / `chroma_db` | Knowledge base |
+| `ROUTER_CONFIDENCE_THRESHOLD` | `0.6` | Below it the bot asks the user to rephrase |
+| `MAX_REWRITES` | `2` | Corrective RAG retry limit |
+| `PROMPT_SOURCE` | `langfuse` | `langfuse` (label production) or `local` |
+| `ROUTER_PROMPT_VERSION` | `v1` | Local prompt file used as fallback |
+| `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | – / – / `http://localhost:3000` | Lab 4 |
+| `AGENT_URL` | `http://localhost:8000/agent` | Endpoint called by Gradio |
+
+## Run
+```bash
+docker compose up -d            # Langfuse v2 on http://localhost:3000 (Lab 4)
+# first start creates user admin@tekora.local / devmate-admin and keys
+# pk-lf-devmate-local / sk-lf-devmate-local -> copy them into .env
+python main.py                  # backend :8000 + Gradio http://localhost:7860
+# or separately:
+python -m app.server            # backend only
+python main.py --ui-only        # Gradio only
+```
+
+Call the backend directly:
+```bash
+curl -N http://localhost:8000/agent -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
+  -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"What is the hotel policy for business trips?"}],
+       "state":{},"tools":[],"context":[],"forwardedProps":{"traceId":"0b6c...","sessionId":"t1","role":"employee"}}'
+```
+
+## Tests
+```bash
+pytest -m "not llm"     # offline: routing, graph, Corrective RAG limit, role filter, AG-UI events
+pytest -m llm           # real router on OpenAI (needs OPENAI_API_KEY)
+ruff check .
+```
+
+## Router self-improvement (FR-14, FR-15)
+```bash
+python scripts/improve_router.py eval --keyword        # E1 keyword baseline
+python scripts/improve_router.py eval --version v1     # E1 LLM router v1
+python scripts/improve_router.py push --version v1     # put v1 in Langfuse Prompt Management
+python scripts/improve_router.py collect               # 👎 / low faithfulness / low confidence → dataset failure_cases
+# label expected_output {"route": ...} in Langfuse (or eval/failure_cases.jsonl), then:
+python scripts/improve_router.py improve --push        # v2 accepted only if accuracy ≥ v1 and 0 regressions
+```
+Results are written to `eval/results/`.
+
+## Sample query log
+*(offline fake model; replace with real `gpt-4o-mini` runs before submission)*
+```
+> Xin chào
+Xin chào! Mình là DevMate, trợ lý tri thức nội bộ của Tekora. Bạn cần gì?
+[Routed via General Agent]          route=general confidence=0.8
+
+> What is the hotel lodging policy for business travel?
+Lodging (hotel / accommodation) is NOT included in the per diem. [SEC-01] ...
+📚 Sources: [SEC-01] Business Travel and Expenses
+[Routed via RAG Agent]              route=rag confidence=0.95 retry_count=0
+
+> Do we have a policy for bringing pets to the office?
+Sorry, Tekora's internal handbook has no information about this question. ...
+[Routed via RAG Agent]              route=rag retry_count=2 (Corrective RAG retried twice)
+```
+
+## Demo accounts (Gradio login)
+| User | Password | Role | Sees |
+|---|---|---|---|
+| `an.nv` | `employee123` | Nhân viên | Chat, sections `Access: all` |
+| `binh.tt` | `manager123` | Quản lý | + manager-only sections (salary, PIP, hiring) |
+| `admin` | `admin123` | Admin | + tab Quản trị (dashboard, router improvement) |
+
+Only bcrypt hashes are stored in `data/users.yaml`; Langfuse receives a SHA-256 `user_id`.
+Disable login for local development with `AUTH_ENABLED=false`.
+
+## Observability (Lab 4)
+Each chat turn:
+1. The UI creates a UUID `trace_id` (kept in `gr.State`) and sends it with `session_id` (one UUID
+   per browser tab), `role` and `user_id`.
+2. The backend creates the trace with that ID and runs the graph with the Langfuse
+   `CallbackHandler`: every node (`router`, `retrieve`, `grade_documents`, `rewrite_query`,
+   `rag_agent` / `general_agent`) is a nested span; LLM generations carry tokens and USD cost
+   (`gpt-4o-mini` price table built into Langfuse).
+3. After the run the trace gets metadata `route_taken`, `route_confidence`, `route_reason`,
+   `router_prompt_version`, `retry_count`, `sources`, `role` and tags `devmate`, `role:*`,
+   `route:*`, `router_prompt:*`.
+4. RAG answers are judged in the background → score `faithfulness` (0–1).
+5. 👍 / 👎 → score `helpfulness` = 1.0 / 0.0 on the same trace. Blocked injections → score `injection` = 1.
+
+If Langfuse is down the chat keeps working (tracing calls never raise).
+
+## Experiments
+```bash
+python scripts/run_eval.py                 # E1–E4, writes eval/results/E*.json + summary_*.md
+python scripts/run_eval.py --only E1 --limit 30
+```

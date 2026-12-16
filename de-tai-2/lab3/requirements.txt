@@ -1,9 +1,0 @@
-langgraph
-langchain
-langchain-community
-langchain-openai
-langchain-text-splitters
-chromadb
-gradio
-pytest
-python-dotenv

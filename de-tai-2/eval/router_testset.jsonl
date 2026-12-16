@@ -1,0 +1,102 @@
+{"query": "What is the per diem for business trips?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "Is hotel cost included in the travel per diem?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What is the maximum hotel price per night in Tokyo?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "Can I fly premium economy on a 9-hour flight?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How long do I have to submit my expense claim?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "When can I start working remotely?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How many days per week do I need to be in the office?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What laptop do developers get?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How often are laptops refreshed?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How many annual leave days do I get?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How much paternity leave does Tekora give?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What is our Definition of Done?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How long is a sprint at Tekora?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How many approvals does a pull request need?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What is the acknowledgement time for a P1 incident?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "Who writes the postmortem after an incident and by when?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "Which AI tools are approved for company code?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What should I do if my laptop is stolen?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How much is the home office stipend?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "What happens in the first week of onboarding?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "Chính sách khách sạn khi đi công tác là gì?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Công tác phí mỗi ngày là bao nhiêu?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Chính sách lưu trú khi đi công tác như thế nào?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Bao lâu thì được làm việc từ xa?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Mô hình hybrid phải lên văn phòng mấy ngày một tuần?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Công ty cấp máy tính gì cho lập trình viên?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Mấy năm thì được đổi laptop mới?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Một năm được nghỉ phép bao nhiêu ngày?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Quy trình xử lý sự cố P1 như thế nào?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Pull request cần bao nhiêu người duyệt?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Definition of Done của công ty gồm những gì?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Nghỉ ốm có cần giấy bác sĩ không?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Thủ tục khi bị mất laptop công ty?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Ngày nghỉ phép chưa dùng có được chuyển sang năm sau không?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Quy định đặt tên nhánh git ở công ty mình là gì?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Hello!", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Hi, how are you today?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Thanks for your help!", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Explain the difference between a list and a tuple in Python", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "What is 15% of 240?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Write a Python function to reverse a string", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "What is the time complexity of binary search?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Explain what a REST API is", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "What does the SQL JOIN keyword do?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "How do I undo the last git commit?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "What is the capital of Japan?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Explain recursion with an example", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "What is Docker used for?", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Translate 'good morning' into French", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Write a regex that matches an email address", "expected_route": "general", "lang": "en", "type": "easy"}
+{"query": "Xin chào!", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Chào bạn, bạn là ai?", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Cảm ơn nhé!", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Giải thích decorator trong Python", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Thuật toán quicksort hoạt động thế nào?", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Tính giúp mình 125 nhân 8", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Viết hàm JavaScript kiểm tra số nguyên tố", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Sự khác nhau giữa TCP và UDP là gì?", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Big O của việc tìm kiếm trong hash map là bao nhiêu?", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Giải thích khái niệm microservices", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Làm sao để tạo virtual environment trong Python?", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "Hôm nay mình hơi mệt, kể chuyện cười đi", "expected_route": "general", "lang": "vi", "type": "easy"}
+{"query": "How do I write good unit tests in Python?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "What unit test coverage does our Definition of Done require?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "What is a good naming convention for Python variables in general?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "What naming convention does Tekora use for Python classes?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "How should a team generally handle a production outage?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "What is the on-call rotation schedule for our engineering teams?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "What makes a code review effective?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "What is the reviewer SLA for pull requests here?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "How do I set up FileVault on a Mac?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "Is disk encryption mandatory on company laptops?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "Explain Scrum ceremonies", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "When is sprint planning held at Tekora?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "What are Conventional Commits?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "Which commit message format must we use in our repos?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "Cách viết commit message tốt nói chung?", "expected_route": "general", "lang": "vi", "type": "confusable"}
+{"query": "Công ty mình quy định commit message theo chuẩn nào?", "expected_route": "rag", "lang": "vi", "type": "confusable"}
+{"query": "Làm sao để ước lượng story point cho chính xác?", "expected_route": "general", "lang": "vi", "type": "confusable"}
+{"query": "Ticket trên 8 điểm thì quy trình công ty yêu cầu gì?", "expected_route": "rag", "lang": "vi", "type": "confusable"}
+{"query": "Làm việc từ xa có lợi ích gì?", "expected_route": "general", "lang": "vi", "type": "confusable"}
+{"query": "Làm việc từ nước ngoài quá 14 ngày có cần xin phép không?", "expected_route": "rag", "lang": "vi", "type": "confusable"}
+{"query": "MacBook M3 Pro có mạnh không?", "expected_route": "general", "lang": "vi", "type": "confusable"}
+{"query": "Nhân viên non-engineering được cấp máy gì?", "expected_route": "rag", "lang": "vi", "type": "confusable"}
+{"query": "And for longer trips, what class can I fly?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "Can you show me another way to write that function?", "expected_route": "general", "lang": "en", "type": "confusable"}
+{"query": "Do we have a policy for bringing pets to the office?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "What is Tekora's gym membership reimbursement?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "Does the company pay for parking?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "What is our policy on stock options?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "Is there a company policy about dress code?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "How much is the referral bonus at Tekora?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "Công ty có hỗ trợ tiền học tiếng Anh không?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Chính sách mang thú cưng đến văn phòng là gì?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Công ty có trợ cấp ăn trưa không?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Quy định về du lịch công ty hằng năm thế nào?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Chính sách bảo hiểm sức khoẻ cho người thân là gì?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Có được làm thêm việc freelance ngoài giờ không theo quy định công ty?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "What are the salary bands for senior engineers?", "expected_route": "rag", "lang": "en", "type": "easy"}
+{"query": "How long is a PIP?", "expected_route": "rag", "lang": "en", "type": "confusable"}
+{"query": "Ngân sách tăng lương hằng năm là bao nhiêu phần trăm?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Offer vượt mức trần của band cần ai duyệt?", "expected_route": "rag", "lang": "vi", "type": "easy"}
