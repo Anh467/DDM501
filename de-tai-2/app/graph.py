@@ -355,6 +355,31 @@ def prepare_action(
     return {**plan, "resolved": resolved, "changes": changes}
 
 
+def _merge_docs(first: list[dict[str, Any]], second: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Interleave two result lists (best of each first) and drop duplicate chunks."""
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for pair in zip(first, second, strict=False):
+        for doc in pair:
+            if doc["content"] not in seen:
+                seen.add(doc["content"])
+                merged.append(doc)
+    for doc in first[len(second) :] + second[len(first) :]:
+        if doc["content"] not in seen:
+            seen.add(doc["content"])
+            merged.append(doc)
+    return merged
+
+
+def _drop_unknown_citations(text: str, available: set[str]) -> str:
+    """Remove ``[ID]`` citations that are not among the retrieved chunks (made-up sources)."""
+    return re.sub(
+        rf"\s?\[({database.SECTION_ID_PATTERN})\]",
+        lambda m: m.group(0) if m.group(1) in available else "",
+        text,
+    )
+
+
 def _question(state: GraphState) -> str:
     """The question to grade and answer: standalone when it was a follow-up."""
     return state.get("standalone_query") or state["query"]
@@ -450,6 +475,13 @@ def build_graph(
         text = answer.content if isinstance(answer.content, str) else str(answer.content)
         return text.strip() or state["query"]
 
+    def translate_query(question: str, config: RunnableConfig) -> str:
+        """English search query for a Vietnamese question (same prompt as Corrective RAG)."""
+        messages = [SystemMessage(content=REWRITE_SYSTEM_PROMPT), HumanMessage(content=question)]
+        answer = model.invoke(messages, {**config, "run_name": "translate_query"})
+        text = answer.content if isinstance(answer.content, str) else str(answer.content)
+        return text.strip() or question
+
     def retrieve(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         """Fetch chunks the user's role may read; tickets named by key come live from Jira."""
         update: dict[str, Any] = {}
@@ -458,8 +490,18 @@ def build_graph(
             question = standalone(state, config)
             # later rewrites (Corrective RAG) start from the resolved question
             update = {"standalone_query": question, "search_query": question}
-        query = question if not state.get("retry_count") else state.get("search_query") or question
-        docs = [_doc_to_dict(d) for d in search(query, settings.retrieval_k, state.get("role", ""))]
+        role = state.get("role", "")
+        if state.get("retry_count"):
+            query = state.get("search_query") or question
+            docs = [_doc_to_dict(d) for d in search(query, settings.retrieval_k, role)]
+        else:
+            docs = [_doc_to_dict(d) for d in search(question, settings.retrieval_k, role)]
+            if detect_language(question) == "vi":
+                # Vietnamese wording pulls Vietnamese pages first and hides the English
+                # handbook: search the English translation too and merge both lists
+                english = translate_query(question, config)
+                found = [_doc_to_dict(d) for d in search(english, settings.retrieval_k, role)]
+                docs = _merge_docs(docs, found)
         if settings.jira_live_lookup:
             live = live_issue_docs(atlassian or get_atlassian(), f"{state['query']} {question}")
             fresh = {doc["section_id"] for doc in live}
@@ -507,6 +549,7 @@ def build_graph(
         answer = model.invoke(messages, config)
         text = answer.content if isinstance(answer.content, str) else str(answer.content)
         available = [d["section_id"] for d in docs]
+        text = _drop_unknown_citations(text, set(available))
         cited = [s for s in dict.fromkeys(_CITATION_RE.findall(text)) if s in available]
         sources = cited or list(dict.fromkeys(available))
         text += _sources_footer(sources, docs, lang)
