@@ -50,6 +50,7 @@ from app.prompts import (
     ACTION_MESSAGES,
     ACTION_SYSTEM_PROMPT,
     CLARIFY_MESSAGES,
+    CONTEXTUALIZE_SYSTEM_PROMPT,
     GENERAL_SYSTEM_PROMPT,
     GRADER_SYSTEM_PROMPT,
     NO_INFO_MESSAGES,
@@ -88,6 +89,8 @@ class GraphState(TypedDict, total=False):
         prompt_version: Version of the router prompt used.
         role: Role of the user, used to filter documents.
         search_query: Query sent to the vector store (rewritten by Corrective RAG).
+        standalone_query: The question made self-contained using the conversation
+            ("ý tôi là quy trình đó" -> "quy trình code review là gì?").
         documents: Chunks returned by the last retrieval.
         relevant_documents: Chunks graded as relevant.
         retry_count: Number of query rewrites done in this turn.
@@ -107,6 +110,7 @@ class GraphState(TypedDict, total=False):
     prompt_version: str
     role: str
     search_query: str
+    standalone_query: str
     documents: list[dict[str, Any]]
     relevant_documents: list[dict[str, Any]]
     retry_count: int
@@ -351,6 +355,11 @@ def prepare_action(
     return {**plan, "resolved": resolved, "changes": changes}
 
 
+def _question(state: GraphState) -> str:
+    """The question to grade and answer: standalone when it was a follow-up."""
+    return state.get("standalone_query") or state["query"]
+
+
 def _doc_to_dict(doc: Document) -> dict[str, Any]:
     meta = doc.metadata
     return {
@@ -425,15 +434,37 @@ def build_graph(
         text = CLARIFY_MESSAGES[detect_language(state["query"])]
         return {"response": text, "messages": [AIMessage(content=text)]}
 
-    def retrieve(state: GraphState) -> dict[str, Any]:
+    def standalone(state: GraphState, config: RunnableConfig) -> str:
+        """The question with follow-up references resolved from the conversation."""
+        history = state.get("messages", [])[:-1]
+        if not any(m.type == "human" for m in history):
+            return state["query"]
+        messages = [
+            SystemMessage(content=CONTEXTUALIZE_SYSTEM_PROMPT),
+            HumanMessage(
+                content=f"Conversation:\n{recent_conversation(history)}\n\n"
+                f"Latest message:\n{state['query']}"
+            ),
+        ]
+        answer = model.invoke(messages, {**config, "run_name": "contextualize"})
+        text = answer.content if isinstance(answer.content, str) else str(answer.content)
+        return text.strip() or state["query"]
+
+    def retrieve(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         """Fetch chunks the user's role may read; tickets named by key come live from Jira."""
-        query = state.get("search_query") or state["query"]
+        update: dict[str, Any] = {}
+        question = state.get("standalone_query")
+        if not question:
+            question = standalone(state, config)
+            # later rewrites (Corrective RAG) start from the resolved question
+            update = {"standalone_query": question, "search_query": question}
+        query = question if not state.get("retry_count") else state.get("search_query") or question
         docs = [_doc_to_dict(d) for d in search(query, settings.retrieval_k, state.get("role", ""))]
         if settings.jira_live_lookup:
-            live = live_issue_docs(atlassian or get_atlassian(), state["query"])
+            live = live_issue_docs(atlassian or get_atlassian(), f"{state['query']} {question}")
             fresh = {doc["section_id"] for doc in live}
             docs = live + [doc for doc in docs if doc["section_id"] not in fresh]
-        return {"documents": docs, "context": _format_context(docs)}
+        return {**update, "documents": docs, "context": _format_context(docs)}
 
     def grade_documents(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         """Keep only chunks the LLM grades as relevant to the original question."""
@@ -444,7 +475,7 @@ def build_graph(
         batches = [
             [
                 SystemMessage(content=GRADER_SYSTEM_PROMPT),
-                HumanMessage(content=f"Question:\n{state['query']}\n\nDocument:\n{d['content']}"),
+                HumanMessage(content=f"Question:\n{_question(state)}\n\nDocument:\n{d['content']}"),
             ]
             for d in docs
         ]
@@ -456,7 +487,7 @@ def build_graph(
         """Rewrite the question into a better search query (Corrective RAG)."""
         messages = [
             SystemMessage(content=REWRITE_SYSTEM_PROMPT),
-            HumanMessage(content=state.get("search_query") or state["query"]),
+            HumanMessage(content=state.get("search_query") or _question(state)),
         ]
         answer = model.invoke(messages, {**config, "run_name": "rewrite_llm"})
         text = answer.content if isinstance(answer.content, str) else str(answer.content)
@@ -471,7 +502,7 @@ def build_graph(
             return {"response": text, "sources": [], "messages": [AIMessage(content=text)]}
         messages = [
             SystemMessage(content=RAG_SYSTEM_PROMPT.format(context=_format_context(docs))),
-            HumanMessage(content=state["query"]),
+            HumanMessage(content=_question(state)),
         ]
         answer = model.invoke(messages, config)
         text = answer.content if isinstance(answer.content, str) else str(answer.content)
@@ -774,6 +805,7 @@ def build_inputs(query: str, role: str = "employee") -> GraphState:
         "query": query,
         "role": database.normalize_role(role),
         "search_query": query,
+        "standalone_query": "",
         "context": "",
         "response": "",
         "documents": [],

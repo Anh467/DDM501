@@ -24,7 +24,7 @@ from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResu
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, ConfigDict
 
-from app.prompts import GRADER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT
+from app.prompts import CONTEXTUALIZE_SYSTEM_PROMPT, GRADER_SYSTEM_PROMPT, REWRITE_SYSTEM_PROMPT
 from app.router import RouteDecision, detect_language, keyword_classify
 
 _STOP = frozenset(
@@ -77,6 +77,35 @@ def default_grade(question: str, document: str) -> bool:
         if q_words and len(q_words & doc_words) >= max(1, (len(q_words) + 1) // 2):
             return True
     return False
+
+
+_FOLLOW_UP = (
+    "do",
+    "that",
+    "it",
+    "no",
+    "vay",
+    "thi sao",
+    "y toi la",
+    "con ",
+    "the con",
+    "what about",
+)
+
+
+def default_contextualize(prompt: str) -> str:
+    """Offline follow-up resolution: short or referring messages get the last user question."""
+    conversation, _, latest = prompt.partition("\n\nLatest message:\n")
+    users = [
+        line.removeprefix("User: ")
+        for line in conversation.splitlines()
+        if line.startswith("User: ")
+    ]
+    plain = f" {_strip_accents(latest)} "
+    refers = any(f" {w} " in plain or f" {w}" in plain for w in _FOLLOW_UP)
+    if users and (refers or len(latest.split()) <= 4):
+        return f"{users[-1]} {latest}".strip()
+    return latest.strip()
 
 
 def default_rewrite(question: str) -> str:
@@ -252,6 +281,8 @@ class FakeChatModel(BaseChatModel):
     def _answer(self, messages: list[BaseMessage]) -> str:
         system = _text(messages[0]) if messages and messages[0].type == "system" else ""
         question = _text(messages[-1])
+        if system.startswith(CONTEXTUALIZE_SYSTEM_PROMPT[:40]):
+            return default_contextualize(question)
         if system.startswith(REWRITE_SYSTEM_PROMPT[:40]):
             return (self.rewrite_fn or default_rewrite)(question)
         if system.startswith(GRADER_SYSTEM_PROMPT[:40]):

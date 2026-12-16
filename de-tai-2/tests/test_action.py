@@ -374,3 +374,29 @@ def test_delete_is_refused_before_approval_when_jira_forbids_it(jira):
     graph = build_graph(llm=FakeChatModel(), atlassian=_NoDelete(jira.folder, "DEV"))
     out = run_query("xoá ticket DEV-106", "nd1", graph=graph, role="admin")
     assert out["pending_action"] is None and "Delete issues" in out["response"]
+
+
+# --------------------------------------------------------------------------- follow-ups
+def test_follow_up_question_is_resolved_from_the_conversation():
+    seen: list[str] = []
+
+    def retriever(query, k, role):  # noqa: ARG001
+        seen.append(query)
+        return []
+
+    graph = build_graph(llm=FakeChatModel(), retriever=retriever)
+    run_query("What are our code review rules?", "f1", graph=graph)
+    first_turn = len(seen)
+    run_query("ý tôi là quy trình đó", "f1", graph=graph)
+    follow_up = seen[first_turn:]
+    assert follow_up and all("code review" in q for q in follow_up)  # incl. rewrites
+
+
+def test_first_question_is_not_rewritten():
+    seen: list[str] = []
+    graph = build_graph(
+        llm=FakeChatModel(),
+        retriever=lambda q, k, role: seen.append(q) or [],  # noqa: ARG005
+    )
+    run_query("What are our code review rules?", "f2", graph=graph)
+    assert seen[0] == "What are our code review rules?"
