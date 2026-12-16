@@ -400,3 +400,23 @@ def test_first_question_is_not_rewritten():
     )
     run_query("What are our code review rules?", "f2", graph=graph)
     assert seen[0] == "What are our code review rules?"
+
+
+def test_made_up_citations_are_removed_and_results_merged():
+    from app.graph import _drop_unknown_citations, _merge_docs
+
+    text = "Allowance is **500k** [CONF-1]. Per diem [SEC-01]."
+    assert _drop_unknown_citations(text, {"CONF-1"}) == "Allowance is **500k** [CONF-1]. Per diem."
+    a = [{"content": "a1"}, {"content": "a2"}, {"content": "x"}]
+    b = [{"content": "x"}, {"content": "b2"}]
+    assert [d["content"] for d in _merge_docs(a, b)] == ["a1", "x", "a2", "b2"]
+
+
+def test_vietnamese_question_also_searches_in_english():
+    seen: list[str] = []
+    graph = build_graph(
+        llm=FakeChatModel(),
+        retriever=lambda q, k, role: seen.append(q) or [],  # noqa: ARG005
+    )
+    run_query("Chính sách khách sạn khi đi công tác là gì?", "vi1", graph=graph)
+    assert seen[0].startswith("Chính sách khách sạn") and "hotel" in seen[1]
