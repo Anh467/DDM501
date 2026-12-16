@@ -100,3 +100,21 @@
 {"query": "How long is a PIP?", "expected_route": "rag", "lang": "en", "type": "confusable"}
 {"query": "Ngân sách tăng lương hằng năm là bao nhiêu phần trăm?", "expected_route": "rag", "lang": "vi", "type": "easy"}
 {"query": "Offer vượt mức trần của band cần ai duyệt?", "expected_route": "rag", "lang": "vi", "type": "easy"}
+{"query": "Create a ticket: the login page crashes on Safari 17", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "Please open a Jira ticket to add dark mode to the dashboard", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "Log a bug: CSV export drops the last row", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "Tạo ticket sửa lỗi gửi email xác nhận bị trùng", "expected_route": "action", "lang": "vi", "type": "action"}
+{"query": "Tạo task nâng cấp Node.js lên bản 22 cho backend", "expected_route": "action", "lang": "vi", "type": "action"}
+{"query": "Estimate the effort to add Google SSO login", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "How many story points for migrating the cron jobs to Celery?", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "Ước lượng effort cho việc thêm xuất báo cáo PDF", "expected_route": "action", "lang": "vi", "type": "action"}
+{"query": "Write the weekly report for the DEV team", "expected_route": "action", "lang": "en", "type": "action"}
+{"query": "Viết báo cáo tuần cho team dev", "expected_route": "action", "lang": "vi", "type": "action"}
+{"query": "What is the status of DEV-105?", "expected_route": "rag", "lang": "en", "type": "jira"}
+{"query": "Who is working on the payment webhook bug?", "expected_route": "rag", "lang": "en", "type": "jira"}
+{"query": "Ticket DEV-104 đang ở trạng thái nào?", "expected_route": "rag", "lang": "vi", "type": "jira"}
+{"query": "When are production deployments allowed?", "expected_route": "rag", "lang": "en", "type": "confluence"}
+{"query": "How do I roll back a bad release?", "expected_route": "rag", "lang": "en", "type": "confluence"}
+{"query": "Ngân sách học tập mỗi năm của kỹ sư là bao nhiêu?", "expected_route": "rag", "lang": "vi", "type": "confluence"}
+{"query": "What pagination style must our public APIs use?", "expected_route": "rag", "lang": "en", "type": "confluence"}
+{"query": "How do I estimate the time complexity of a recursive function?", "expected_route": "general", "lang": "en", "type": "confusable"}

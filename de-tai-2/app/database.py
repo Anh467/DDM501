@@ -7,6 +7,14 @@ Owner: Bảo (B1, B9). Implements FR-01 and FR-23.
 * Chunk IDs are deterministic, so running :func:`ingest` again never creates duplicates.
 * :func:`retrieve` filters by access level inside the vector store query, so access
   control is enforced in the backend, not only hidden in the UI (NFR-10).
+* Besides the handbook, the store holds other sources, each tagged with ``source`` and synced
+  independently by :func:`sync_source` (a sync only deletes stale chunks of its own source):
+
+  - ``docs/<path>``: PDF / Word / text files in ``data/docs/`` (``manager/`` = manager-only),
+    citation ID ``DOC-xxxxx``;
+  - ``confluence``: Confluence pages, ID ``CONF-<page id>``, manager-only for the spaces in
+    ``CONFLUENCE_MANAGER_SPACES``;
+  - ``jira``: Jira issues, ID = issue key (``DEV-101``).
 """
 
 from __future__ import annotations
@@ -16,6 +24,7 @@ import logging
 import math
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from langchain_chroma import Chroma
@@ -40,7 +49,13 @@ ROLE_ACCESS: dict[str, tuple[str, ...]] = {
     "admin": (ACCESS_ALL, ACCESS_MANAGER),
 }
 
-_SECTION_RE = re.compile(r"^##\s*\[(?P<id>[A-Z]+-\d+)\]\s*(?P<title>.+?)\s*$", re.MULTILINE)
+SECTION_ID_PATTERN = r"[A-Z][A-Z0-9]*-\d+"
+_SECTION_RE = re.compile(
+    rf"^##\s*\[(?P<id>{SECTION_ID_PATTERN})\]\s*(?P<title>.+?)\s*$", re.MULTILINE
+)
+SOURCE_CONFLUENCE = "confluence"
+SOURCE_JIRA = "jira"
+DOCS_SOURCE_PREFIX = "docs/"
 _ACCESS_RE = re.compile(r"^Access:\s*(?P<access>\w+)\s*$", re.MULTILINE | re.IGNORECASE)
 
 
@@ -92,21 +107,22 @@ def parse_sections(text: str, source: str = "company_policies.txt") -> list[Docu
     return sections
 
 
-def build_chunks(text: str, source: str = "company_policies.txt") -> list[Document]:
-    """Chunk every section with RecursiveCharacterTextSplitter (500 / 50).
+def chunk_sections(sections: list[Document]) -> list[Document]:
+    """Chunk section documents with RecursiveCharacterTextSplitter (500 / 50).
 
-    The section title is prepended to every chunk so a chunk stays meaningful on its own.
+    The section ID and title are prepended to every chunk so a chunk stays meaningful on its
+    own and the RAG agent can cite it.
 
     Args:
-        text: Raw content of the handbook.
-        source: File name stored in the metadata.
+        sections: One document per section with ``section_id``, ``title``, ``access`` and
+            ``source`` metadata.
 
     Returns:
-        Chunks with section metadata plus ``chunk_index`` and a deterministic ``chunk_id``.
+        Chunks with the section metadata plus ``chunk_index`` and a deterministic ``chunk_id``.
     """
     splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
     chunks: list[Document] = []
-    for section in parse_sections(text, source):
+    for section in sections:
         meta = section.metadata
         for index, piece in enumerate(splitter.split_text(section.page_content)):
             digest = hashlib.sha1(piece.encode("utf-8")).hexdigest()[:10]
@@ -121,6 +137,19 @@ def build_chunks(text: str, source: str = "company_policies.txt") -> list[Docume
                 )
             )
     return chunks
+
+
+def build_chunks(text: str, source: str = "company_policies.txt") -> list[Document]:
+    """Chunk every handbook section with RecursiveCharacterTextSplitter (500 / 50).
+
+    Args:
+        text: Raw content of the handbook.
+        source: File name stored in the metadata.
+
+    Returns:
+        Chunks with section metadata plus ``chunk_index`` and a deterministic ``chunk_id``.
+    """
+    return chunk_sections(parse_sections(text, source))
 
 
 class HashingEmbeddings(Embeddings):
@@ -194,24 +223,29 @@ def get_vectorstore() -> Chroma:
     )
 
 
-def ingest(force: bool = False) -> dict[str, int]:
-    """Load the handbook into Chroma without creating duplicates (FR-01).
+def _source_ids(store: Chroma, source: str) -> set[str]:
+    return set(store.get(where={"source": source}, include=[])["ids"])
 
-    New chunks are added, chunks whose text changed are replaced, and chunks that no
-    longer exist in the file are deleted.
+
+def sync_source(source: str, sections: list[Document], force: bool = False) -> dict[str, int]:
+    """Make the chunks stored for ``source`` match ``sections`` (idempotent).
+
+    New chunks are added, chunks whose text changed are replaced, and chunks of this source that
+    no longer exist are deleted. Chunks of other sources are never touched.
 
     Args:
-        force: Delete every stored chunk first and rebuild the collection.
+        source: Value of the ``source`` metadata, e.g. ``company_policies.txt`` or ``jira``.
+        sections: Current sections of that source (``source`` metadata is overwritten).
+        force: Delete every stored chunk of the source first.
 
     Returns:
         Counts with keys ``total``, ``added`` and ``deleted``.
     """
-    settings = get_settings()
-    text = settings.data_path.read_text(encoding="utf-8")
-    chunks = build_chunks(text, source=settings.data_path.name)
+    for section in sections:
+        section.metadata["source"] = source
+    chunks = chunk_sections(sections)
     store = get_vectorstore()
-
-    existing = set(store.get(include=[])["ids"])
+    existing = _source_ids(store, source)
     wanted = {c.metadata["chunk_id"]: c for c in chunks}
     stale = list(existing) if force else [i for i in existing if i not in wanted]
     if stale:
@@ -220,8 +254,232 @@ def ingest(force: bool = False) -> dict[str, int]:
     new_ids = [i for i in wanted if i not in existing]
     if new_ids:
         store.add_documents([wanted[i] for i in new_ids], ids=new_ids)
-    logger.info("Ingest: %d chunks, %d added, %d deleted", len(chunks), len(new_ids), len(stale))
+    logger.info(
+        "Sync %s: %d chunks, %d added, %d deleted", source, len(chunks), len(new_ids), len(stale)
+    )
     return {"total": len(chunks), "added": len(new_ids), "deleted": len(stale)}
+
+
+def _add_counts(total: dict[str, int], part: dict[str, int]) -> dict[str, int]:
+    return {key: total.get(key, 0) + part.get(key, 0) for key in ("total", "added", "deleted")}
+
+
+def ingest(force: bool = False) -> dict[str, int]:
+    """Load the handbook and the documents folder into Chroma without duplicates (FR-01).
+
+    Confluence and Jira are synced separately by :func:`sync_atlassian`.
+
+    Args:
+        force: Delete the stored chunks of these sources first and rebuild them.
+
+    Returns:
+        Counts with keys ``total``, ``added`` and ``deleted``.
+    """
+    settings = get_settings()
+    text = settings.data_path.read_text(encoding="utf-8")
+    source = settings.data_path.name
+    counts = sync_source(source, parse_sections(text, source), force=force)
+    return _add_counts(counts, ingest_docs_dir(force=force))
+
+
+# --------------------------------------------------------------------------- documents
+def docs_access(relative_path: str) -> str:
+    """Files under ``manager/`` in the documents folder are manager-only."""
+    first = relative_path.replace("\\", "/").split("/", 1)[0].lower()
+    return ACCESS_MANAGER if first == ACCESS_MANAGER else ACCESS_ALL
+
+
+def document_sections(path: Path, relative_path: str) -> list[Document]:
+    """Turn one PDF / Word / text file into a single section document."""
+    from app.loaders import document_id, read_document
+
+    return [
+        Document(
+            page_content=read_document(path),
+            metadata={
+                "section_id": document_id(relative_path),
+                "title": path.name,
+                "access": docs_access(relative_path),
+            },
+        )
+    ]
+
+
+def ingest_file(path: Path, force: bool = False) -> dict[str, Any]:
+    """Index one file of the documents folder (PDF, Word, text).
+
+    Args:
+        path: File inside ``DOCS_DIR``.
+        force: Rebuild its chunks.
+
+    Returns:
+        Counts plus ``source``, ``section_id`` and ``access``.
+
+    Raises:
+        app.loaders.UnsupportedDocumentError: Unsupported type or no extractable text.
+    """
+    settings = get_settings()
+    relative = path.resolve().relative_to(settings.docs_dir.resolve()).as_posix()
+    sections = document_sections(path, relative)
+    counts = sync_source(DOCS_SOURCE_PREFIX + relative, sections, force=force)
+    meta = sections[0].metadata
+    return {
+        **counts,
+        "source": DOCS_SOURCE_PREFIX + relative,
+        "section_id": meta["section_id"],
+        "access": meta["access"],
+    }
+
+
+def ingest_docs_dir(force: bool = False) -> dict[str, int]:
+    """Index every supported file of ``DOCS_DIR`` and forget files that were removed.
+
+    Unreadable files are logged and skipped so one bad PDF never blocks the start-up.
+    """
+    from app.loaders import SUPPORTED_SUFFIXES, UnsupportedDocumentError
+
+    settings = get_settings()
+    folder = settings.docs_dir
+    counts = {"total": 0, "added": 0, "deleted": 0}
+    present: set[str] = set()
+    files = sorted(folder.rglob("*")) if folder.exists() else []
+    for path in files:
+        if not path.is_file() or path.suffix.lower() not in SUPPORTED_SUFFIXES:
+            continue
+        try:
+            result = ingest_file(path, force=force)
+        except Exception as exc:  # noqa: BLE001 - skip the bad file, keep the others
+            if not isinstance(exc, UnsupportedDocumentError):
+                logger.exception("Could not index %s", path)
+            logger.warning("Skipped %s: %s", path.name, exc)
+            continue
+        present.add(result["source"])
+        counts = _add_counts(counts, result)
+    store = get_vectorstore()
+    metadatas = store.get(include=["metadatas"])["metadatas"]
+    gone = {
+        m["source"]
+        for m in metadatas
+        if m
+        and str(m.get("source", "")).startswith(DOCS_SOURCE_PREFIX)
+        and m["source"] not in present
+    }
+    for source in gone:
+        counts = _add_counts(counts, sync_source(source, []))
+    return counts
+
+
+# --------------------------------------------------------------------------- Jira / Confluence
+def confluence_sections(
+    pages: list[dict[str, Any]], manager_spaces: tuple[str, ...]
+) -> list[Document]:
+    """One section per Confluence page; pages of ``manager_spaces`` are manager-only."""
+    from app.atlassian import CONFLUENCE_PREFIX
+
+    sections = []
+    for page in pages:
+        if not page.get("text"):
+            continue
+        space = str(page.get("space", "")).upper()
+        sections.append(
+            Document(
+                page_content=page["text"],
+                metadata={
+                    "section_id": f"{CONFLUENCE_PREFIX}-{page['id']}",
+                    "title": f"Confluence {space}: {page.get('title', '')}",
+                    "access": ACCESS_MANAGER if space in manager_spaces else ACCESS_ALL,
+                    "url": page.get("url", ""),
+                },
+            )
+        )
+    return sections
+
+
+def jira_sections(issues: list[dict[str, Any]]) -> list[Document]:
+    """One section per Jira issue (status, owner, priority and description)."""
+    sections = []
+    for issue in issues:
+        lines = [
+            f"Jira issue {issue['key']}: {issue.get('summary', '')}",
+            f"Type: {issue.get('issue_type', '')}. Status: {issue.get('status', '')}. "
+            f"Priority: {issue.get('priority', '')}. Assignee: {issue.get('assignee', '')}.",
+        ]
+        if issue.get("labels"):
+            lines.append(f"Labels: {', '.join(issue['labels'])}.")
+        if issue.get("updated"):
+            lines.append(f"Last updated: {str(issue['updated'])[:10]}.")
+        if issue.get("description"):
+            lines.append(issue["description"])
+        sections.append(
+            Document(
+                page_content="\n".join(lines),
+                metadata={
+                    "section_id": issue["key"],
+                    "title": f"Jira {issue['key']}: {issue.get('summary', '')}",
+                    "access": ACCESS_ALL,
+                    "url": issue.get("url", ""),
+                },
+            )
+        )
+    return sections
+
+
+def sync_atlassian(client: Any | None = None, force: bool = False) -> dict[str, Any]:
+    """Sync Confluence pages and Jira issues into the knowledge base.
+
+    Args:
+        client: :class:`app.atlassian.Atlassian` implementation; defaults to
+            :func:`app.atlassian.get_atlassian` (real site or JSON simulator).
+        force: Rebuild the chunks of both sources.
+
+    Returns:
+        ``mode`` (``cloud`` or ``mock``) and the counts of ``confluence`` and ``jira``.
+
+    Raises:
+        app.atlassian.AtlassianError: The site refused the call or could not be reached.
+    """
+    from app.atlassian import default_jql, get_atlassian
+
+    settings = get_settings()
+    atlassian = client or get_atlassian()
+    pages = atlassian.confluence_pages(
+        settings.confluence_spaces + settings.confluence_manager_spaces
+    )
+    issues = atlassian.jira_issues(default_jql(), settings.jira_max_issues)
+    return {
+        "mode": atlassian.mode,
+        "confluence": sync_source(
+            SOURCE_CONFLUENCE,
+            confluence_sections(pages, settings.confluence_manager_spaces),
+            force=force,
+        ),
+        "jira": sync_source(SOURCE_JIRA, jira_sections(issues), force=force),
+    }
+
+
+def list_sources() -> list[dict[str, Any]]:
+    """Summarise the stored chunks per source (Admin tab)."""
+    metadatas = get_vectorstore().get(include=["metadatas"])["metadatas"]
+    rows: dict[str, dict[str, Any]] = {}
+    for meta in metadatas:
+        if not meta:
+            continue
+        source = str(meta.get("source", ""))
+        row = rows.setdefault(
+            source, {"source": source, "sections": set(), "chunks": 0, "access": set()}
+        )
+        row["sections"].add(meta.get("section_id", ""))
+        row["chunks"] += 1
+        row["access"].add(meta.get("access", ""))
+    return [
+        {
+            "source": row["source"],
+            "sections": len(row["sections"]),
+            "chunks": row["chunks"],
+            "access": ", ".join(sorted(row["access"])),
+        }
+        for row in sorted(rows.values(), key=lambda r: r["source"])
+    ]
 
 
 def access_filter(role: str | None) -> dict[str, Any]:

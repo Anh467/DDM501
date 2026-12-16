@@ -133,3 +133,80 @@ def test_like_on_grouped_steps_bubble_hits_same_trace(mock_backend):
     history, _, _, trace_map = _last(ui.respond("Hello", [], "s1", USER))
     steps_index, answer_index = str(len(history) - 2), str(len(history) - 1)
     assert trace_map[steps_index] == trace_map[answer_index]
+
+
+# --------------------------------------------------------------------------- Action Agent
+PENDING = {
+    "type": "approval",
+    "tool": "create_ticket",
+    "project": "DEV",
+    "summary": "Add <audit> log",
+    "description": "- Log every admin action",
+    "issue_type": "Task",
+    "estimate_days": 3.0,
+    "story_points": 3,
+    "message": "Click Confirm to create it.",
+}
+
+
+def _run(text: str, result: dict) -> list[dict]:
+    return [
+        {"type": "RUN_STARTED"},
+        {"type": "TEXT_MESSAGE_CONTENT", "delta": text},
+        {"type": "RUN_FINISHED", "result": result},
+    ]
+
+
+def test_pending_ticket_shows_preview_and_approval_bar(monkeypatch):
+    payloads = []
+
+    def fake_iter(url, payload):
+        payloads.append(payload)
+        if payload["forwardedProps"].get("resume"):
+            yield from _run(
+                "Created ticket DEV-107.",
+                {"route": "action", "action": {"tool": "create_ticket", "key": "DEV-107"}},
+            )
+        else:
+            yield from _run(PENDING["message"], {"route": "action", "pending_action": PENDING})
+
+    monkeypatch.setattr(ui, "iter_agui_events", fake_iter)
+    history, _, details, trace_map = _last(ui.respond("Create a ticket", [], "s1", USER))
+    answer = history[-1]["content"]
+    assert "[Routed via Action Agent]" in answer and "dm-ticket" in answer
+    assert "Add &lt;audit&gt; log" in answer  # escaped
+    trace_id = trace_map[ui.PENDING_KEY]
+    assert ui.approval_visibility(trace_map)["visible"] is True
+    assert "chờ xác nhận" in details
+
+    history, _, details, trace_map = _last(ui.confirm_action(True, history, "s1", USER, trace_map))
+    assert payloads[-1]["messages"] == []
+    assert payloads[-1]["forwardedProps"] == {
+        "traceId": trace_id,  # same trace as the paused turn
+        "sessionId": "s1",
+        "role": "employee",
+        "userId": "u_1",
+        "resume": {"approved": True},
+    }
+    assert "DEV-107" in history[-1]["content"] and ui.PENDING_KEY not in trace_map
+    assert ui.approval_visibility(trace_map)["visible"] is False
+
+
+def test_new_question_clears_pending_ticket(monkeypatch):
+    monkeypatch.setattr(ui, "iter_agui_events", lambda url, payload: iter(_run("Hi", {})))
+    *_, trace_map = _last(ui.respond("Hello", [], "s1", USER, {ui.PENDING_KEY: "t"}))
+    assert ui.PENDING_KEY not in trace_map
+
+
+def test_confirm_without_pending_does_nothing():
+    history, _, _, trace_map = _last(ui.confirm_action(True, [], "s1", USER, {}))
+    assert history == [] and trace_map == {}
+
+
+def test_backend_url_and_step_descriptions():
+    assert ui.backend_url("/admin/sync").endswith(":8000/admin/sync")
+    assert ui.describe_step("plan_action", {"tool": "create_ticket", "summary": "X"}) == (
+        "create_ticket · X"
+    )
+    assert ui.describe_step("run_action", {"status": "done", "key": "DEV-9"}) == "done · DEV-9"
+    assert "DEV-105" in ui.format_answer("A\n\nSources: [DEV-105] Jira DEV-105: Upgrade")

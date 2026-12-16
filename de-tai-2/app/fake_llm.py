@@ -86,6 +86,42 @@ def default_judge(human: str) -> dict[str, Any]:
     return {"score": score, "reason": "word overlap with the reference (offline judge)"}
 
 
+_ACTION_PREFIX_RE = re.compile(
+    r"^\s*(please\s+)?(create|open|log|file|raise|make)\s+(a\s+|an\s+)?(jira\s+)?"
+    r"(ticket|task|bug|issue)\s*(to|for|:)?\s*|^\s*(hãy\s+)?(tạo|mở)\s+(một\s+)?"
+    r"(ticket|task|issue|bug)\s*(để|cho|:)?\s*|^\s*(estimate|ước lượng)\s+(the\s+)?"
+    r"(effort\s+)?(to|for|cho)?\s*(việc\s+)?",
+    re.IGNORECASE,
+)
+
+
+def default_action_plan(query: str) -> dict[str, Any]:
+    """Keyword planner of the Action Agent: tool, title, type and a size-based estimate."""
+    plain = _strip_accents(query)
+    if any(k in plain for k in ("estimate", "uoc luong", "story point", "mat bao lau", "how long")):
+        tool = "estimate_effort"
+    elif any(k in plain for k in ("report", "bao cao", "tong hop tuan")):
+        tool = "weekly_report"
+    else:
+        tool = "create_ticket"
+    summary = _ACTION_PREFIX_RE.sub("", query).strip(" .:") or query.strip()
+    summary = summary[:1].upper() + summary[1:]
+    bug = any(k in plain for k in ("bug", "loi", "crash", "fix", "sua", "broken", "error"))
+    words = len(re.findall(r"\w+", summary))
+    days = float(min(13, max(1, words // 3)))
+    points = next(p for p in (1, 2, 3, 5, 8, 13) if p >= days)
+    return {
+        "tool": tool,
+        "summary": summary[:120],
+        "description": f"Requested via DevMate: {query.strip()}\n"
+        "- Acceptance criteria: the change is implemented, tested and reviewed",
+        "issue_type": "Bug" if bug else "Task",
+        "estimate_days": days,
+        "story_points": points,
+        "rationale": "Offline estimate based on the size of the request.",
+    }
+
+
 class GradeDecision(BaseModel):
     """Mirror of the grader schema; the real one lives in :mod:`app.graph`."""
 
@@ -122,6 +158,8 @@ class FakeChatModel(BaseChatModel):
 
         def _run(messages: list[BaseMessage]) -> Any:
             human = _text(messages[-1])
+            if "tool" in fields:
+                return schema(**default_action_plan(human))
             if "route" in fields:
                 query = human.split("Latest user message:\n", 1)[-1].strip()
                 decision = (self.route_fn or keyword_classify)(query)

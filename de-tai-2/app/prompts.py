@@ -67,6 +67,58 @@ CLARIFY_MESSAGES = {
 
 SOURCES_LABEL = {"vi": "Nguồn", "en": "Sources"}
 
+ACTION_SYSTEM_PROMPT = """You are the Action Agent of DevMate at Tekora Software. Turn the user's
+request into one Jira action:
+- tool="create_ticket" when they ask to create / open / log a ticket, task or bug;
+- tool="estimate_effort" when they ask how long some work takes or how many story points;
+- tool="weekly_report" when they ask for the weekly / status report of the team.
+summary: a short imperative ticket title (max 12 words) in the user's language, or the work being
+estimated. description: 2-5 lines with context and acceptance criteria as "- " bullet points.
+issue_type: "Bug" for defects, "Story" for user-facing features, otherwise "Task".
+estimate_days: realistic effort in engineer-days (0.5 to 30) for one mid-level engineer, including
+tests and code review. story_points: the closest Fibonacci value (1, 2, 3, 5, 8, 13).
+rationale: one sentence explaining the estimate, in the user's language.
+For weekly_report fill the other fields with short placeholders."""
+
+ACTION_MESSAGES = {
+    "confirm": {
+        "vi": "Mình sẽ tạo ticket Jira dưới đây trong project {project}. Bấm **Xác nhận** để tạo "
+        "hoặc **Huỷ** để bỏ qua.",
+        "en": "I will create the following Jira ticket in project {project}. Click **Confirm** "
+        "to create it or **Cancel** to skip.",
+    },
+    "created": {
+        "vi": "Đã tạo ticket **{key}**: {summary} ({url}).",
+        "en": "Created ticket **{key}**: {summary} ({url}).",
+    },
+    "cancelled": {
+        "vi": "Đã huỷ, không có ticket nào được tạo.",
+        "en": "Cancelled, no ticket was created.",
+    },
+    "failed": {
+        "vi": "Không tạo được ticket: {error}",
+        "en": "Could not create the ticket: {error}",
+    },
+    "estimate": {
+        "vi": "Ước lượng cho “{summary}”: khoảng **{days:g} ngày công** (~{points} story "
+        "points). {rationale}",
+        "en": "Estimate for “{summary}”: about **{days:g} engineer-days** (~{points} story "
+        "points). {rationale}",
+    },
+    "report_title": {
+        "vi": "Báo cáo tuần project {project} ({count} ticket cập nhật trong 7 ngày)",
+        "en": "Weekly report for project {project} ({count} tickets updated in the last 7 days)",
+    },
+    "report_empty": {
+        "vi": "Không có ticket nào của project {project} được cập nhật trong 7 ngày qua.",
+        "en": "No ticket of project {project} was updated in the last 7 days.",
+    },
+    "report_failed": {
+        "vi": "Không đọc được Jira: {error}",
+        "en": "Could not read Jira: {error}",
+    },
+}
+
 
 @dataclass(frozen=True)
 class RouterPrompt:

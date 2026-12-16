@@ -1,4 +1,4 @@
-r"""LangGraph multi-agent workflow: router -> General Agent | Corrective RAG Agent -> END.
+r"""LangGraph multi-agent workflow: router -> General | Corrective RAG | Action Agent -> END.
 
 Owner: Bảo (B2-B5). Implements FR-02 to FR-05 and FR-11 to FR-13.
 
@@ -6,10 +6,16 @@ Graph::
 
     START -> router --(conditional edge)--> general_agent ----------------------------> END
                     |                   \\-> clarify (confidence < threshold) -------> END
-                    \\-> retrieve -> grade_documents --relevant--> rag_agent ---------> END
-                             ^                 |  none relevant and retries left
-                             |                 v
-                             \\---------- rewrite_query   (at most MAX_REWRITES times)
+                    |-> retrieve -> grade_documents --relevant--> rag_agent ---------> END
+                    |        ^                 |  none relevant and retries left
+                    |        |                 v
+                    |        \\---------- rewrite_query   (at most MAX_REWRITES times)
+                    \\-> plan_action --create_ticket--> approve_action (interrupt) --> run_action
+                               \\--estimate_effort / weekly_report--------------> run_action -> END
+
+* Action Agent (FR-17, FR-18): ``plan_action`` turns the request into a structured plan; creating
+  a ticket pauses at ``approve_action`` with LangGraph ``interrupt()`` until the user confirms or
+  cancels (``Command(resume={"approved": ...})``); a cancelled plan creates nothing.
 
 * State is a ``TypedDict`` with ``messages, query, context, route, response`` (C4) plus the
   fields needed by the extensions.
@@ -32,12 +38,16 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from app import database
+from app.atlassian import AtlassianError, get_atlassian
 from app.config import get_settings
 from app.llm import get_chat_model
 from app.prompts import (
+    ACTION_MESSAGES,
+    ACTION_SYSTEM_PROMPT,
     CLARIFY_MESSAGES,
     GENERAL_SYSTEM_PROMPT,
     GRADER_SYSTEM_PROMPT,
@@ -56,9 +66,10 @@ Retriever = Callable[[str, int, str], list[Document]]
 ROUTE_LABELS = {
     "general": "[Routed via General Agent]",
     "rag": "[Routed via RAG Agent]",
+    "action": "[Routed via Action Agent]",
 }
 HISTORY_WINDOW = 10  # messages of history given to the general agent
-_CITATION_RE = re.compile(r"\[([A-Z]+-\d+)\]")
+_CITATION_RE = re.compile(rf"\[({database.SECTION_ID_PATTERN})\]")
 
 
 class GraphState(TypedDict, total=False):
@@ -80,6 +91,8 @@ class GraphState(TypedDict, total=False):
         relevant_documents: Chunks graded as relevant.
         retry_count: Number of query rewrites done in this turn.
         sources: Section IDs cited in the RAG answer.
+        action_plan: Structured plan of the Action Agent (tool, summary, estimate...).
+        action: Outcome of the action: ``tool``, ``status`` and e.g. the created ticket key.
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
@@ -97,12 +110,28 @@ class GraphState(TypedDict, total=False):
     relevant_documents: list[dict[str, Any]]
     retry_count: int
     sources: list[str]
+    action_plan: dict[str, Any]
+    action: dict[str, Any]
 
 
 class GradeDecision(BaseModel):
     """Structured output of the relevance grader."""
 
     relevant: bool = Field(description="True if the chunk helps answer the question")
+
+
+class ActionPlan(BaseModel):
+    """Structured output of the Action Agent planner."""
+
+    tool: Literal["create_ticket", "estimate_effort", "weekly_report"] = Field(
+        description="Jira action requested by the user"
+    )
+    summary: str = Field(description="Short ticket title, or the work being estimated")
+    description: str = Field(description="Context and acceptance criteria, 2-5 lines")
+    issue_type: Literal["Task", "Bug", "Story"] = Field(description="Jira issue type")
+    estimate_days: float = Field(ge=0.5, le=30, description="Effort in engineer-days")
+    story_points: int = Field(ge=1, le=13, description="Closest Fibonacci story points")
+    rationale: str = Field(description="One sentence explaining the estimate")
 
 
 def route_label(route: str) -> str:
@@ -122,6 +151,8 @@ def _doc_to_dict(doc: Document) -> dict[str, Any]:
         "section_id": meta.get("section_id", ""),
         "title": meta.get("title", ""),
         "access": meta.get("access", ""),
+        "source": meta.get("source", ""),
+        "url": meta.get("url", ""),
     }
 
 
@@ -141,6 +172,7 @@ def build_graph(
     checkpointer: Any | None = None,
     router_prompt: RouterPrompt | None = None,
     corrective: bool = True,
+    atlassian: Any | None = None,
 ) -> Any:
     """Build and compile the DevMate graph.
 
@@ -150,6 +182,8 @@ def build_graph(
         checkpointer: LangGraph checkpointer; defaults to a new ``MemorySaver``.
         router_prompt: Fixed router prompt (for experiments); defaults to the production one.
         corrective: False builds plain RAG (retrieve -> answer, no grading), for experiment E2.
+        atlassian: Jira client for the Action Agent; defaults to
+            :func:`app.atlassian.get_atlassian` (real site or JSON simulator), resolved per call.
 
     Returns:
         The compiled graph.
@@ -236,15 +270,134 @@ def build_graph(
         text += _sources_footer(sources, docs, lang)
         return {"response": text, "sources": sources, "messages": [AIMessage(content=text)]}
 
+    def plan_action(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
+        """Turn the request into a structured Jira action plan (Action Agent)."""
+        planner = model.with_structured_output(ActionPlan)
+        messages = [
+            SystemMessage(content=ACTION_SYSTEM_PROMPT),
+            HumanMessage(content=state["query"]),
+        ]
+        plan = planner.invoke(messages, {**config, "run_name": "action_plan"})
+        data = plan if isinstance(plan, dict) else plan.model_dump()
+        return {"action_plan": dict(data)}
+
+    def approve_action(state: GraphState) -> dict[str, Any]:
+        """Pause until the user confirms or cancels the ticket (human in the loop, FR-18)."""
+        plan = state.get("action_plan", {})
+        lang = detect_language(state["query"])
+        project = settings.jira_project_key
+        decision = interrupt(
+            {
+                "type": "approval",
+                "tool": plan.get("tool", "create_ticket"),
+                "project": project,
+                "summary": plan.get("summary", ""),
+                "description": plan.get("description", ""),
+                "issue_type": plan.get("issue_type", settings.jira_issue_type),
+                "estimate_days": plan.get("estimate_days"),
+                "story_points": plan.get("story_points"),
+                "message": ACTION_MESSAGES["confirm"][lang].format(project=project),
+            }
+        )
+        approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
+        return {"action_plan": {**plan, "approved": approved}}
+
+    def run_action(state: GraphState) -> dict[str, Any]:
+        """Execute the planned action and write the answer."""
+        plan = state.get("action_plan", {})
+        tool = plan.get("tool", "create_ticket")
+        lang = detect_language(state["query"])
+        client = atlassian or get_atlassian()
+        if tool == "create_ticket":
+            action, text = _create_ticket(client, plan, lang)
+        elif tool == "estimate_effort":
+            text = ACTION_MESSAGES["estimate"][lang].format(
+                summary=plan.get("summary", ""),
+                days=round(float(plan.get("estimate_days") or 1), 1),
+                points=plan.get("story_points") or 1,
+                rationale=plan.get("rationale", ""),
+            )
+            action = {"tool": tool, "status": "done"}
+        else:
+            action, text = _weekly_report(client, lang)
+        return {"action": action, "response": text, "messages": [AIMessage(content=text)]}
+
+    def _create_ticket(client: Any, plan: dict[str, Any], lang: str) -> tuple[dict, str]:
+        if not plan.get("approved"):
+            return {"tool": "create_ticket", "status": "cancelled"}, ACTION_MESSAGES["cancelled"][
+                lang
+            ]
+        description = (
+            f"{plan.get('description', '')}\n\nEstimate: {plan.get('estimate_days')} days "
+            f"({plan.get('story_points')} story points). Created by DevMate."
+        )
+        issue_type = plan.get("issue_type") or settings.jira_issue_type
+        try:
+            try:
+                created = client.create_issue(
+                    plan.get("summary", ""), description, issue_type, ["devmate"]
+                )
+            except AtlassianError:
+                if issue_type == settings.jira_issue_type:
+                    raise
+                # the project may not have this issue type: retry with the configured default
+                created = client.create_issue(
+                    plan.get("summary", ""), description, settings.jira_issue_type, ["devmate"]
+                )
+        except AtlassianError as exc:
+            return {"tool": "create_ticket", "status": "failed", "error": str(exc)}, (
+                ACTION_MESSAGES["failed"][lang].format(error=exc)
+            )
+        text = ACTION_MESSAGES["created"][lang].format(summary=plan.get("summary", ""), **created)
+        return {"tool": "create_ticket", "status": "done", **created}, text
+
+    def _weekly_report(client: Any, lang: str) -> tuple[dict, str]:
+        project = settings.jira_project_key
+        try:
+            issues = client.recent_issues(7)
+        except AtlassianError as exc:
+            return {"tool": "weekly_report", "status": "failed", "error": str(exc)}, (
+                ACTION_MESSAGES["report_failed"][lang].format(error=exc)
+            )
+        if not issues:
+            return {"tool": "weekly_report", "status": "done", "issues": 0}, ACTION_MESSAGES[
+                "report_empty"
+            ][lang].format(project=project)
+        by_status: dict[str, list[dict[str, Any]]] = {}
+        for issue in issues:
+            by_status.setdefault(issue.get("status") or "?", []).append(issue)
+        lines = [
+            "**"
+            + ACTION_MESSAGES["report_title"][lang].format(project=project, count=len(issues))
+            + "**"
+        ]
+        for status, items in sorted(by_status.items(), key=lambda kv: -len(kv[1])):
+            lines.append(f"\n**{status}** ({len(items)})")
+            lines += [
+                f"- {i['key']}: {i.get('summary', '')} ({i.get('assignee') or 'Unassigned'})"
+                for i in items
+            ]
+        report = {"tool": "weekly_report", "status": "done", "issues": len(issues)}
+        return report, "\n".join(lines)
+
     def accept_all(state: GraphState) -> dict[str, Any]:
         """Plain RAG: use every retrieved chunk without grading."""
         return {"relevant_documents": state.get("documents", [])}
 
-    def after_router(state: GraphState) -> Literal["clarify", "general_agent", "retrieve"]:
+    def after_router(
+        state: GraphState,
+    ) -> Literal["clarify", "general_agent", "retrieve", "plan_action"]:
         """Conditional edge leaving the router."""
         if state.get("needs_clarification"):
             return "clarify"
+        if state.get("route") == "action":
+            return "plan_action"
         return "retrieve" if state.get("route") == "rag" else "general_agent"
+
+    def after_plan(state: GraphState) -> Literal["approve_action", "run_action"]:
+        """Only ticket creation needs the user's approval."""
+        tool = state.get("action_plan", {}).get("tool")
+        return "approve_action" if tool == "create_ticket" else "run_action"
 
     def after_grading(state: GraphState) -> Literal["rag_agent", "rewrite_query"]:
         """Retry with a rewritten query while no chunk is relevant, at most MAX_REWRITES times."""
@@ -263,6 +416,9 @@ def build_graph(
         workflow.add_node("grade_documents", grade_documents)
         workflow.add_node("rewrite_query", rewrite_query)
     workflow.add_node("rag_agent", rag_agent)
+    workflow.add_node("plan_action", plan_action)
+    workflow.add_node("approve_action", approve_action)
+    workflow.add_node("run_action", run_action)
 
     workflow.add_edge(START, "router")
     workflow.add_conditional_edges("router", after_router)
@@ -277,6 +433,9 @@ def build_graph(
     workflow.add_edge("general_agent", END)
     workflow.add_edge("clarify", END)
     workflow.add_edge("rag_agent", END)
+    workflow.add_conditional_edges("plan_action", after_plan)
+    workflow.add_edge("approve_action", "run_action")
+    workflow.add_edge("run_action", END)
     return workflow.compile(checkpointer=checkpointer or MemorySaver())
 
 
@@ -306,6 +465,8 @@ def build_inputs(query: str, role: str = "employee") -> GraphState:
         "sources": [],
         "retry_count": 0,
         "needs_clarification": False,
+        "action_plan": {},
+        "action": {},
     }
 
 
@@ -339,7 +500,34 @@ def result_from_state(values: dict[str, Any]) -> dict[str, Any]:
         "retry_count": values.get("retry_count", 0),
         "needs_clarification": values.get("needs_clarification", False),
         "prompt_version": values.get("prompt_version", ""),
+        "action": values.get("action") or {},
+        "pending_action": None,
     }
+
+
+def pending_interrupt(snapshot: Any) -> dict[str, Any] | None:
+    """Return the payload of the interrupt the thread is waiting on, if any."""
+    for task in getattr(snapshot, "tasks", ()) or ():
+        for item in getattr(task, "interrupts", ()) or ():
+            value = getattr(item, "value", None)
+            if isinstance(value, dict):
+                return value
+    return None
+
+
+def turn_result(snapshot: Any) -> dict[str, Any]:
+    """Public result of a turn from a state snapshot, including a pending approval."""
+    result = result_from_state(snapshot.values)
+    pending = pending_interrupt(snapshot)
+    if pending:
+        result["pending_action"] = pending
+        result["response"] = pending.get("message", "")
+    return result
+
+
+def build_resume(approved: bool) -> Command:
+    """Input that resumes a thread paused at ``approve_action``."""
+    return Command(resume={"approved": bool(approved)})
 
 
 def run_query(
@@ -349,6 +537,7 @@ def run_query(
     callbacks: list[Any] | None = None,
     metadata: dict[str, Any] | None = None,
     graph: Any | None = None,
+    resume: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one chat turn (public contract, section 8.1 of the requirements).
 
@@ -359,15 +548,19 @@ def run_query(
         callbacks: LangChain callbacks, e.g. the Langfuse ``CallbackHandler``.
         metadata: Extra metadata attached to the run.
         graph: Compiled graph to use (tests); defaults to :func:`get_graph`.
+        resume: ``{"approved": bool}`` to answer a pending ticket approval instead of asking a
+            new question (``query`` is then ignored).
 
     Returns:
         ``response``, ``route``, ``label``, ``confidence``, ``reason``, ``sources``,
-        ``retry_count``, ``needs_clarification`` and ``prompt_version``.
+        ``retry_count``, ``needs_clarification``, ``prompt_version``, ``action`` and
+        ``pending_action`` (the approval request when the turn paused, else None).
 
     Raises:
         Exception: Errors of the LLM provider are propagated; callers show them to the user.
     """
     app_graph = graph or get_graph()
     config = build_config(session_id, callbacks, metadata)
-    values = app_graph.invoke(build_inputs(query, role), config)
-    return result_from_state(values)
+    inputs = build_resume(bool(resume.get("approved"))) if resume else build_inputs(query, role)
+    app_graph.invoke(inputs, config)
+    return turn_result(app_graph.get_state(config))

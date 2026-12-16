@@ -59,6 +59,17 @@ class Settings:
         server_port: Bind port of the FastAPI backend.
         auth_enabled: Require login on the Gradio UI.
         ui_port: Port of the Gradio UI.
+        docs_dir: Folder of extra documents (PDF, Word, text); ``manager/`` holds manager-only.
+        atlassian_url: Atlassian Cloud site, e.g. ``https://tekora.atlassian.net``.
+        atlassian_email: Account e-mail used with the API token.
+        atlassian_api_token: Atlassian API token; empty means the JSON simulator is used.
+        atlassian_mock_dir: Folder of the JSON simulator (seed data + created tickets).
+        jira_project_key: Jira project where the Action Agent creates tickets.
+        jira_issue_type: Issue type of created tickets.
+        jira_jql: JQL of the issues synced into the knowledge base.
+        jira_max_issues: Maximum number of issues synced.
+        confluence_spaces: Space keys synced into the knowledge base.
+        confluence_manager_spaces: Space keys readable by managers and admins only.
     """
 
     openai_api_key: str
@@ -84,11 +95,32 @@ class Settings:
     server_port: int
     auth_enabled: bool
     ui_port: int
+    docs_dir: Path
+    atlassian_url: str
+    atlassian_email: str
+    atlassian_api_token: str
+    atlassian_mock_dir: Path
+    jira_project_key: str
+    jira_issue_type: str
+    jira_jql: str
+    jira_max_issues: int
+    confluence_spaces: tuple[str, ...]
+    confluence_manager_spaces: tuple[str, ...]
 
     @property
     def langfuse_enabled(self) -> bool:
         """Return True when Langfuse keys are configured."""
         return bool(self.langfuse_public_key and self.langfuse_secret_key)
+
+    @property
+    def atlassian_enabled(self) -> bool:
+        """Return True when a real Atlassian Cloud site is configured."""
+        return bool(self.atlassian_url and self.atlassian_email and self.atlassian_api_token)
+
+
+def _keys(name: str, default: str = "") -> tuple[str, ...]:
+    """Return a comma-separated environment variable as upper-case keys."""
+    return tuple(k.strip().upper() for k in _env(name, default).split(",") if k.strip())
 
 
 @lru_cache(maxsize=1)
@@ -120,4 +152,15 @@ def get_settings() -> Settings:
         server_port=int(_env("SERVER_PORT", "8000")),
         auth_enabled=_env("AUTH_ENABLED", "true").lower() in ("1", "true", "yes"),
         ui_port=int(_env("UI_PORT", "7860")),
+        docs_dir=_path("DOCS_DIR", "data/docs"),
+        atlassian_url=_env("ATLASSIAN_URL").rstrip("/"),
+        atlassian_email=_env("ATLASSIAN_EMAIL"),
+        atlassian_api_token=_env("ATLASSIAN_API_TOKEN"),
+        atlassian_mock_dir=_path("ATLASSIAN_MOCK_DIR", "data/mock_atlassian"),
+        jira_project_key=_env("JIRA_PROJECT_KEY", "DEV").upper(),
+        jira_issue_type=_env("JIRA_ISSUE_TYPE", "Task"),
+        jira_jql=_env("JIRA_JQL"),
+        jira_max_issues=int(_env("JIRA_MAX_ISSUES", "200")),
+        confluence_spaces=_keys("CONFLUENCE_SPACES", "ENG,HR"),
+        confluence_manager_spaces=_keys("CONFLUENCE_MANAGER_SPACES", "MGMT"),
     )

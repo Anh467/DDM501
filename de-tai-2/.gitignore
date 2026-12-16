@@ -8,3 +8,7 @@ __pycache__/
 .gradio/
 eval/results/*.json
 !eval/results/.gitkeep
+data/mock_atlassian/jira_created.json
+# uploaded documents may be confidential: never commit them
+data/docs/**/*.*
+!data/docs/**/.gitkeep
