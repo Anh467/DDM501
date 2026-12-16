@@ -219,3 +219,4 @@ a.dm-btn-ghost:hover { background: var(--dm-accent); color: var(--dm-foreground)
 #dm-approval button { flex-grow: 0 !important; min-width: 120px !important; }
 .dm-source-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: .85rem; }
 .dm-upload-report .dm-row span:last-child { text-align: right; }
+.dm-sync-error { color: var(--dm-destructive); text-align: right; }

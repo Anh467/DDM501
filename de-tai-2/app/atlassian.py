@@ -134,6 +134,22 @@ class Atlassian(Protocol):
         """Create an issue and return ``key`` and ``url``."""
 
 
+_STATUS_CATEGORY_NAMES = {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}
+
+
+def _status_name(status: dict[str, Any]) -> str:
+    """Status name, or its category's standard name when Jira returns a garbled one.
+
+    Some localised sites (e.g. Vietnamese) return default status names with U+FFFD
+    replacement characters, such as ``"Đ\ufffd xong"``.
+    """
+    name = str(status.get("name", ""))
+    if "\ufffd" not in name:
+        return name
+    category = (status.get("statusCategory") or {}).get("key", "")
+    return _STATUS_CATEGORY_NAMES.get(category, name.replace("\ufffd", "?"))
+
+
 def _issue(raw: dict[str, Any], base_url: str) -> dict[str, Any]:
     """Normalise a Jira REST v3 issue to DevMate's plain dict."""
     fields = raw.get("fields") or {}
@@ -141,7 +157,7 @@ def _issue(raw: dict[str, Any], base_url: str) -> dict[str, Any]:
     return {
         "key": raw.get("key", ""),
         "summary": fields.get("summary") or "",
-        "status": (fields.get("status") or {}).get("name", ""),
+        "status": _status_name(fields.get("status") or {}),
         "assignee": (fields.get("assignee") or {}).get("displayName", "Unassigned"),
         "priority": (fields.get("priority") or {}).get("name", ""),
         "issue_type": (fields.get("issuetype") or {}).get("name", ""),
