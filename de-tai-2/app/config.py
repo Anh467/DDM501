@@ -70,6 +70,8 @@ class Settings:
         jira_max_issues: Maximum number of issues synced.
         confluence_spaces: Space keys synced into the knowledge base.
         confluence_manager_spaces: Space keys readable by managers and admins only.
+        atlassian_sync_minutes: Background Jira/Confluence sync interval; 0 disables it.
+        jira_live_lookup: Fetch issues named in a question (e.g. ``DEV-101``) live from Jira.
     """
 
     openai_api_key: str
@@ -106,6 +108,8 @@ class Settings:
     jira_max_issues: int
     confluence_spaces: tuple[str, ...]
     confluence_manager_spaces: tuple[str, ...]
+    atlassian_sync_minutes: int
+    jira_live_lookup: bool
 
     @property
     def langfuse_enabled(self) -> bool:
@@ -163,4 +167,6 @@ def get_settings() -> Settings:
         jira_max_issues=int(_env("JIRA_MAX_ISSUES", "200")),
         confluence_spaces=_keys("CONFLUENCE_SPACES", "ENG,HR"),
         confluence_manager_spaces=_keys("CONFLUENCE_MANAGER_SPACES", "MGMT"),
+        atlassian_sync_minutes=int(_env("ATLASSIAN_SYNC_MINUTES", "5")),
+        jira_live_lookup=_env("JIRA_LIVE_LOOKUP", "true").lower() not in ("0", "false", "no"),
     )

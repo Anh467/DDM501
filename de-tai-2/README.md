@@ -52,7 +52,7 @@ Knowledge base (Chroma, one `source` per origin):
 | `scripts/run_eval.py` | Experiments E1–E4 |
 | `tests/mock_agui_server.py` | Mock AG-UI backend for UI development |
 | `scripts/improve_router.py` | Failure cases → router v2 → regression gate → Langfuse |
-| `eval/router_testset.jsonl` | 120 labelled questions (vi/en; easy, confusable, nonexistent policy, action, Jira, Confluence) |
+| `eval/router_testset.jsonl` | 127 labelled questions (vi/en; easy, confusable, nonexistent policy, action incl. ticket updates, Jira, Confluence) |
 
 ## Setup
 ```bash

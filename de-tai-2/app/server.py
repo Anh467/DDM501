@@ -38,6 +38,7 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -63,7 +64,14 @@ from fastapi.responses import StreamingResponse
 from app import database
 from app.atlassian import AtlassianError
 from app.config import get_settings
-from app.graph import build_config, build_inputs, build_resume, get_graph, turn_result
+from app.graph import (
+    WRITE_TOOLS,
+    build_config,
+    build_inputs,
+    build_resume,
+    get_graph,
+    turn_result,
+)
 from app.loaders import SUPPORTED_SUFFIXES, UnsupportedDocumentError, safe_filename
 
 logger = logging.getLogger(__name__)
@@ -89,16 +97,45 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         database.ingest()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Ingest at startup failed: %s", exc)
-    task = asyncio.create_task(asyncio.to_thread(_startup_sync))
+    tasks = [
+        asyncio.create_task(asyncio.to_thread(safe_sync)),
+        asyncio.create_task(periodic_sync(get_settings().atlassian_sync_minutes)),
+    ]
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
-def _startup_sync() -> None:
+_sync_lock = threading.Lock()
+
+
+def run_sync(sources: tuple[str, ...] | None = None) -> dict[str, Any]:
+    """Sync Jira/Confluence into the knowledge base, one sync at a time.
+
+    The startup sync, the periodic sync, the admin button and the refresh after a created
+    ticket can overlap; the lock keeps them from writing the same source concurrently.
+    """
+    with _sync_lock:
+        if sources is None:
+            return database.sync_atlassian()
+        return database.sync_atlassian(sources=sources)
+
+
+def safe_sync(sources: tuple[str, ...] | None = None) -> None:
+    """:func:`run_sync` for background use: failures are logged, never raised."""
     try:
-        database.sync_atlassian()
+        run_sync(sources)
     except Exception as exc:  # noqa: BLE001 - Jira/Confluence must never block the chat
-        logger.warning("Jira/Confluence sync at startup failed: %s", exc)
+        logger.warning("Jira/Confluence sync failed: %s", exc)
+
+
+async def periodic_sync(minutes: int) -> None:
+    """Re-sync Jira/Confluence every ``minutes`` minutes (``ATLASSIAN_SYNC_MINUTES``, 0 = off)."""
+    if minutes <= 0:
+        return
+    while True:
+        await asyncio.sleep(minutes * 60)
+        await asyncio.to_thread(safe_sync)
 
 
 app = FastAPI(title="DevMate Agent API", version="1.0.0", lifespan=lifespan)
@@ -249,8 +286,8 @@ def _step_result(node: str, output: Any) -> dict[str, Any]:
         return {"search_query": out.get("search_query"), "retry_count": out.get("retry_count")}
     if node == "plan_action":
         plan = out.get("action_plan") or {}
-        keys = ("tool", "summary", "issue_type", "estimate_days", "story_points")
-        return {k: plan.get(k) for k in keys}
+        keys = ("tool", "issue_key", "summary", "issue_type", "estimate_days", "story_points")
+        return {k: plan.get(k) for k in keys} | {"error": bool(plan.get("error"))}
     if node == "run_action":
         return dict(out.get("action") or {})
     return {}
@@ -374,6 +411,10 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
         if started:
             yield TextMessageEndEvent(message_id=message_id)
         finalize_trace(props, result)
+        action = result.get("action") or {}
+        if action.get("status") == "done" and action.get("tool") in WRITE_TOOLS:
+            # index the created / changed / deleted ticket now, not at the next periodic sync
+            asyncio.create_task(asyncio.to_thread(safe_sync, (database.SOURCE_JIRA,)))
         if result["route"] == "rag" and not result["needs_clarification"] and callbacks:
             schedule_judge(props["trace_id"], query, state.values.get("context", ""), result)
         yield RunFinishedEvent(thread_id=thread_id, run_id=run_id, result=result)
@@ -424,7 +465,7 @@ def admin_sources() -> dict[str, Any]:
 async def admin_sync() -> dict[str, Any]:
     """Sync Jira issues and Confluence pages into the knowledge base now."""
     try:
-        return await asyncio.to_thread(database.sync_atlassian)
+        return await asyncio.to_thread(run_sync)
     except AtlassianError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 

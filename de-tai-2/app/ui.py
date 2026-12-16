@@ -213,7 +213,10 @@ def describe_step(name: str, result: dict[str, Any]) -> str:
     if name == "rewrite_query":
         return f"lần {result.get('retry_count')}: “{result.get('search_query')}”"
     if name == "plan_action":
-        return f"{result.get('tool')} · {result.get('summary') or ''}".strip(" ·")
+        target = result.get("issue_key") or result.get("summary") or ""
+        if result.get("tool") == "list_tickets":
+            target = ""
+        return f"{result.get('tool')} · {target}".strip(" ·")
     if name == "run_action":
         detail = result.get("key") or result.get("issues") or result.get("error") or ""
         return f"{result.get('status')}{f' · {detail}' if detail != '' else ''}"
@@ -221,7 +224,10 @@ def describe_step(name: str, result: dict[str, Any]) -> str:
 
 
 def render_ticket_preview(pending: dict[str, Any]) -> str:
-    """Card previewing the ticket the Action Agent wants to create."""
+    """Card previewing the Jira change waiting for approval (create, update or delete)."""
+    tool = pending.get("tool", "create_ticket")
+    if tool in ("update_ticket", "delete_ticket"):
+        return _render_change_preview(pending, tool)
     meta = [
         ("hash", pending.get("project", "")),
         ("list-checks", pending.get("issue_type", "")),
@@ -242,6 +248,45 @@ def render_ticket_preview(pending: dict[str, Any]) -> str:
         f'<div class="dm-ticket-head">{icon("ticket")}{title}</div>'
         f'<div class="dm-ticket-meta">{chips}</div>'
         f'<div class="dm-ticket-desc">{desc}</div>'
+        "</div>"
+    )
+
+
+def _render_change_preview(pending: dict[str, Any], tool: str) -> str:
+    """Card for an update (before → after rows) or a deletion (red warning)."""
+    target = pending.get("target") or {}
+    key = html.escape(pending.get("key") or target.get("key", ""))
+    title = html.escape(target.get("summary", ""))
+    chips = "".join(
+        f'<span class="dm-badge dm-badge-secondary">{icon(g)}{html.escape(str(v))}</span>'
+        for g, v in (
+            ("list-checks", target.get("issue_type", "")),
+            ("activity", target.get("status", "")),
+            ("user", target.get("assignee", "")),
+        )
+        if v
+    )
+    if tool == "delete_ticket":
+        body = (
+            f'<div class="dm-ticket-warning">{icon("triangle-alert")}'
+            "Ticket sẽ bị xoá vĩnh viễn trên Jira, không khôi phục được.</div>"
+        )
+        return (
+            '<div class="dm-ticket dm-ticket-danger">'
+            f'<div class="dm-ticket-head">{icon("trash-2")}Xoá {key}: {title}</div>'
+            f'<div class="dm-ticket-meta">{chips}</div>{body}</div>'
+        )
+    rows = "".join(
+        f'<div class="dm-row"><span>{html.escape(c.get("label", ""))}</span><span>'
+        + (f'<s class="dm-before">{html.escape(c["before"])}</s> → ' if c.get("before") else "")
+        + f"<strong>{html.escape(c.get('after', ''))}</strong></span></div>"
+        for c in pending.get("changes", [])
+    )
+    return (
+        '<div class="dm-ticket">'
+        f'<div class="dm-ticket-head">{icon("pencil")}Cập nhật {key}: {title}</div>'
+        f'<div class="dm-ticket-meta">{chips}</div>'
+        f'<div class="dm-ticket-changes">{rows}</div>'
         "</div>"
     )
 
@@ -389,7 +434,7 @@ def confirm_action(
     if not trace_id or not session_id:
         yield history, "", render_details(None), trace_map
         return
-    label = "Xác nhận tạo ticket" if approved else "Huỷ tạo ticket"
+    label = "Xác nhận thao tác Jira" if approved else "Huỷ thao tác Jira"
     glyph = icon("check" if approved else "x")
     payload = build_payload("", session_id, trace_id, user, resume={"approved": bool(approved)})
     yield from _stream_turn(history, trace_map, trace_id, f"{glyph}{label}", payload)
@@ -770,7 +815,7 @@ def build_ui() -> gr.Blocks:
                         with gr.Row(visible=False, elem_id="dm-approval") as approval_bar:
                             gr.HTML(
                                 f'<div class="dm-approval-text">{icon("ticket")}DevMate đang chờ '
-                                "bạn xác nhận trước khi tạo ticket Jira.</div>",
+                                "bạn xác nhận trước khi tạo, sửa hoặc xoá ticket Jira.</div>",
                                 padding=False,
                             )
                             approve = gr.Button(

@@ -128,6 +128,37 @@ class Atlassian(Protocol):
     def recent_issues(self, days: int) -> list[dict[str, Any]]:
         """Return issues of the project updated in the last ``days`` days."""
 
+    def get_issues(self, keys: list[str]) -> list[dict[str, Any]]:
+        """Return the current state of the given issues; unknown keys are skipped."""
+
+    def search_issues(
+        self,
+        assignee_id: str = "",
+        status_category: str = "",
+        issue_type: str = "",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Issues of the project filtered by assignee account, status category and type."""
+
+    def find_user(self, query: str) -> dict[str, Any] | None:
+        """Resolve ``me`` or a name to ``{"account_id", "name"}`` (or ``{"candidates"}``)."""
+
+    def transitions(self, key: str) -> list[dict[str, str]]:
+        """Workflow transitions available now: ``id``, ``name``, ``to``, ``category``."""
+
+    def update_issue(
+        self,
+        key: str,
+        assignee_id: str | None = None,
+        priority: str | None = None,
+        transition_id: str | None = None,
+        comment: str | None = None,
+    ) -> None:
+        """Assign (``""`` unassigns), change priority, move status and/or add a comment."""
+
+    def delete_issue(self, key: str) -> None:
+        """Delete the issue permanently."""
+
     def create_issue(
         self, summary: str, description: str, issue_type: str, labels: list[str]
     ) -> dict[str, Any]:
@@ -168,6 +199,70 @@ def _issue(raw: dict[str, Any], base_url: str) -> dict[str, Any]:
         "updated": fields.get("updated") or "",
         "url": f"{base_url}/browse/{raw.get('key', '')}",
     }
+
+
+STATUS_CATEGORIES = ("new", "indeterminate", "done")
+
+
+def status_category(name: str) -> str:
+    """Map a status name typed by a user (English or Vietnamese) to a Jira status category.
+
+    Returns ``new`` / ``indeterminate`` / ``done``, or ``""`` when the name is not a known
+    synonym (it is then matched against the transition names as typed).
+    """
+    plain = _plain(name)
+    if any(
+        w in plain for w in ("done", "resolv", "close", "xong", "hoan thanh", "dong", "complete")
+    ):
+        return "done"
+    if any(
+        w in plain for w in ("progress", "doing", "dang lam", "dang xu ly", "review", "started")
+    ):
+        return "indeterminate"
+    if any(w in plain for w in ("to do", "todo", "open", "reopen", "backlog", "mo lai", "can lam")):
+        return "new"
+    return ""
+
+
+def _plain(text: str) -> str:
+    """Lower-case and accent-free (đ -> d) text for keyword matching."""
+    import unicodedata
+
+    normalized = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return "".join(ch for ch in normalized if unicodedata.category(ch) != "Mn")
+
+
+def match_person(query: str, people: list[dict[str, str]]) -> dict[str, Any] | None:
+    """The one person whose name contains every word of ``query`` (accents ignored).
+
+    Returns the person, ``{"candidates": [names]}`` when several match and none exactly, or
+    None when nobody matches.
+    """
+    words = _plain(query).split()
+    if not words:
+        return None
+    hits = [p for p in people if all(w in _plain(p["name"]).split() for w in words)]
+    exact = [p for p in hits if _plain(p["name"]) == " ".join(words)]
+    if len(exact) == 1 or len(hits) == 1:
+        return (exact or hits)[0]
+    if hits:
+        return {"candidates": sorted({p["name"] for p in hits})}
+    return None
+
+
+def pick_transition(transitions: list[dict[str, str]], wanted: str) -> dict[str, str] | None:
+    """Choose the transition that reaches ``wanted`` (status name or a synonym such as "xong")."""
+    target = _plain(wanted).strip()
+    for item in transitions:
+        if target in (_plain(item["to"]), _plain(item["name"])):
+            return item
+    category = status_category(wanted)
+    candidates = [t for t in transitions if category and t.get("category") == category]
+    # a synonym ("xong" -> Resolved) is only safe when its category leaves one choice;
+    # "Done" may map to Resolved or Closed, both finish the ticket
+    if len(candidates) == 1 or (category == "done" and candidates):
+        return candidates[0]
+    return None
 
 
 class AtlassianCloud:
@@ -273,6 +368,110 @@ class AtlassianCloud:
                 break
         return issues[:limit]
 
+    def get_issues(self, keys: list[str]) -> list[dict[str, Any]]:
+        """Fetch issues one by one (live lookup); a missing or forbidden key is skipped."""
+        issues = []
+        for key in keys:
+            response = self.http.get(
+                f"/rest/api/3/issue/{key}", params={"fields": ",".join(self.ISSUE_FIELDS)}
+            )
+            if response.status_code in (401, 403):
+                self._call("GET", f"/rest/api/3/issue/{key}")  # raises the auth error message
+            if response.status_code == 404:
+                continue
+            if response.status_code >= 400:
+                raise AtlassianError(f"Atlassian lỗi HTTP {response.status_code}: {key}")
+            issues.append(_issue(response.json(), self.base_url))
+        return issues
+
+    def search_issues(
+        self,
+        assignee_id: str = "",
+        status_category: str = "",
+        issue_type: str = "",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Issues of the project; filters are built here, never taken from the model as JQL."""
+        clauses = [f"project = {self.project_key}"]
+        if assignee_id == "unassigned":
+            clauses.append("assignee IS EMPTY")
+        elif assignee_id:
+            clauses.append(f'assignee = "{_jql_value(assignee_id)}"')
+        if status_category in STATUS_CATEGORIES:
+            name = {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}
+            clauses.append(f'statusCategory = "{name[status_category]}"')
+        if issue_type:
+            clauses.append(f'issuetype = "{_jql_value(issue_type)}"')
+        jql = " AND ".join(clauses) + " ORDER BY updated DESC"
+        return self.jira_issues(jql, limit)
+
+    def find_user(self, query: str) -> dict[str, Any] | None:
+        """``me`` is the account of the API token; other names are searched among assignees.
+
+        Jira's search also returns partial matches ("Nguyen Van X" finds "Nguyen Nhat Anh"),
+        so every word typed must appear in the display name. Several matches return
+        ``{"candidates": [...]}`` so the user can say which one.
+        """
+        if query.strip().lower() == "me":
+            me = self._call("GET", "/rest/api/3/myself")
+            return {"account_id": me["accountId"], "name": me.get("displayName", "")}
+        users = self._call(
+            "GET",
+            "/rest/api/3/user/assignable/search",
+            params={"project": self.project_key, "query": query, "maxResults": 20},
+        )
+        users = users if isinstance(users, list) else []
+        people = [
+            {"account_id": u["accountId"], "name": u.get("displayName", "")}
+            for u in users
+            if u.get("active", True)
+        ]
+        return match_person(query, people)
+
+    def transitions(self, key: str) -> list[dict[str, str]]:
+        """Transitions the workflow allows from the issue's current status."""
+        body = self._call("GET", f"/rest/api/3/issue/{key}/transitions")
+        return [
+            {
+                "id": str(t["id"]),
+                "name": t.get("name", ""),
+                "to": _status_name(t.get("to") or {}),
+                "category": ((t.get("to") or {}).get("statusCategory") or {}).get("key", ""),
+            }
+            for t in body.get("transitions", [])
+        ]
+
+    def update_issue(
+        self,
+        key: str,
+        assignee_id: str | None = None,
+        priority: str | None = None,
+        transition_id: str | None = None,
+        comment: str | None = None,
+    ) -> None:
+        """Apply the changes in one go (fields, then transition, then comment)."""
+        fields: dict[str, Any] = {}
+        if assignee_id is not None:
+            fields["assignee"] = {"accountId": assignee_id} if assignee_id else None
+        if priority:
+            fields["priority"] = {"name": priority}
+        if fields:
+            self._call("PUT", f"/rest/api/3/issue/{key}", json={"fields": fields})
+        if transition_id:
+            self._call(
+                "POST",
+                f"/rest/api/3/issue/{key}/transitions",
+                json={"transition": {"id": transition_id}},
+            )
+        if comment:
+            self._call(
+                "POST", f"/rest/api/3/issue/{key}/comment", json={"body": text_to_adf(comment)}
+            )
+
+    def delete_issue(self, key: str) -> None:
+        """Delete the issue (needs the Delete issues permission on the project)."""
+        self._call("DELETE", f"/rest/api/3/issue/{key}")
+
     def recent_issues(self, days: int) -> list[dict[str, Any]]:
         """Issues of the project updated in the last ``days`` days, newest first."""
         jql = f"project = {self.project_key} AND updated >= -{int(days)}d ORDER BY updated DESC"
@@ -294,6 +493,11 @@ class AtlassianCloud:
         return {"key": key, "url": f"{self.base_url}/browse/{key}"}
 
 
+def _jql_value(value: str) -> str:
+    """Escape a value placed inside double quotes in JQL."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 class AtlassianMock:
     """JSON simulator of Jira and Confluence (seed files + ``jira_created.json``)."""
 
@@ -311,6 +515,8 @@ class AtlassianMock:
         self.folder = folder
         self.project_key = project_key
         self.created_file = folder / "jira_created.json"
+        # edits and deletions of seed issues; the seed jira.json itself is never rewritten
+        self.changes_file = folder / "jira_changes.json"
 
     def _read(self, name: str) -> list[dict[str, Any]]:
         path = self.folder / name
@@ -326,13 +532,119 @@ class AtlassianMock:
             pages.append({**page, "id": str(page["id"]), "text": text})
         return pages
 
+    MOCK_STATUSES = {
+        "To Do": "new",
+        "In Progress": "indeterminate",
+        "In Review": "indeterminate",
+        "Blocked": "indeterminate",
+        "Done": "done",
+    }
+    ME = {"account_id": "mock-me", "name": "DevMate Demo User"}
+
+    def _changes(self) -> dict[str, dict[str, Any]]:
+        if not self.changes_file.exists():
+            return {}
+        return json.loads(self.changes_file.read_text(encoding="utf-8"))
+
     def _all_issues(self) -> list[dict[str, Any]]:
-        issues = self._read("jira.json") + self._read("jira_created.json")
-        return [{"url": f"mock://jira/browse/{i['key']}", **i} for i in issues]
+        changes = self._changes()
+        issues = []
+        for issue in self._read("jira.json") + self._read("jira_created.json"):
+            change = changes.get(issue["key"], {})
+            if change.get("deleted"):
+                continue
+            issues.append({"url": f"mock://jira/browse/{issue['key']}", **issue, **change})
+        return issues
+
+    def _change(self, key: str, **fields: Any) -> None:
+        with self._lock:
+            changes = self._changes()
+            changes.setdefault(key, {}).update(fields, updated=_now())
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.changes_file.write_text(
+                json.dumps(changes, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+    def search_issues(
+        self,
+        assignee_id: str = "",
+        status_category: str = "",
+        issue_type: str = "",
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Filter the simulated issues like the JQL of the real client."""
+        names = {"mock-me": self.ME["name"]}
+        found = []
+        for issue in sorted(self._all_issues(), key=lambda i: i.get("updated", ""), reverse=True):
+            assignee = issue.get("assignee") or "Unassigned"
+            if assignee_id == "unassigned" and assignee != "Unassigned":
+                continue
+            if assignee_id and assignee_id != "unassigned":
+                if assignee != names.get(assignee_id, assignee_id.removeprefix("mock:")):
+                    continue
+            category = self.MOCK_STATUSES.get(issue.get("status", ""), "new")
+            if status_category and category != status_category:
+                continue
+            if issue_type and issue.get("issue_type", "").lower() != issue_type.lower():
+                continue
+            found.append(issue)
+        return found[:limit]
+
+    def find_user(self, query: str) -> dict[str, Any] | None:
+        """``me`` is the demo user; other names match the assignees of the seed issues."""
+        if query.strip().lower() == "me":
+            return dict(self.ME)
+        names = {i.get("assignee") or "" for i in self._all_issues()} - {"", "Unassigned"}
+        people = [{"account_id": f"mock:{name}", "name": name} for name in sorted(names)]
+        return match_person(query, people)
+
+    def transitions(self, key: str) -> list[dict[str, str]]:  # noqa: ARG002
+        """Any status can be reached in the simulator."""
+        return [
+            {"id": name, "name": name, "to": name, "category": category}
+            for name, category in self.MOCK_STATUSES.items()
+        ]
+
+    def update_issue(
+        self,
+        key: str,
+        assignee_id: str | None = None,
+        priority: str | None = None,
+        transition_id: str | None = None,
+        comment: str | None = None,
+    ) -> None:
+        """Record the changes in ``jira_changes.json``."""
+        if key not in {i["key"] for i in self._all_issues()}:
+            raise AtlassianError(f"Không tìm thấy ticket {key}.")
+        fields: dict[str, Any] = {}
+        if assignee_id is not None:
+            if assignee_id == self.ME["account_id"]:
+                fields["assignee"] = self.ME["name"]
+            else:
+                fields["assignee"] = assignee_id.removeprefix("mock:") or "Unassigned"
+        if priority:
+            fields["priority"] = priority
+        if transition_id:
+            fields["status"] = transition_id
+        if comment:
+            previous = self._changes().get(key, {}).get("comments", [])
+            fields["comments"] = [*previous, comment]
+        self._change(key, **fields)
+
+    def delete_issue(self, key: str) -> None:
+        """Mark the issue deleted in ``jira_changes.json``."""
+        if key not in {i["key"] for i in self._all_issues()}:
+            raise AtlassianError(f"Không tìm thấy ticket {key}.")
+        self._change(key, deleted=True)
 
     def jira_issues(self, jql: str, limit: int) -> list[dict[str, Any]]:  # noqa: ARG002
         """All simulated issues (the simulator does not evaluate JQL)."""
         return self._all_issues()[:limit]
+
+    def get_issues(self, keys: list[str]) -> list[dict[str, Any]]:
+        """Simulated issues with the given keys, in the order asked."""
+        by_key = {issue["key"]: issue for issue in self._all_issues()}
+        return [by_key[key] for key in keys if key in by_key]
 
     def recent_issues(self, days: int) -> list[dict[str, Any]]:  # noqa: ARG002
         """All simulated issues: the seed data is treated as this week's activity."""

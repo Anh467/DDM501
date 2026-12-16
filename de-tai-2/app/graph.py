@@ -26,6 +26,7 @@ Graph::
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from functools import lru_cache
@@ -42,7 +43,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from app import database
-from app.atlassian import AtlassianError, get_atlassian
+from app.atlassian import AtlassianError, get_atlassian, pick_transition, status_category
 from app.config import get_settings
 from app.llm import get_chat_model
 from app.prompts import (
@@ -120,18 +121,43 @@ class GradeDecision(BaseModel):
     relevant: bool = Field(description="True if the chunk helps answer the question")
 
 
+ActionTool = Literal[
+    "create_ticket",
+    "update_ticket",
+    "delete_ticket",
+    "list_tickets",
+    "estimate_effort",
+    "weekly_report",
+]
+WRITE_TOOLS = ("create_ticket", "update_ticket", "delete_ticket")
+DELETE_ROLES = ("manager", "admin")
+PRIORITIES = ("Highest", "High", "Medium", "Low", "Lowest")
+
+
 class ActionPlan(BaseModel):
     """Structured output of the Action Agent planner."""
 
-    tool: Literal["create_ticket", "estimate_effort", "weekly_report"] = Field(
-        description="Jira action requested by the user"
+    tool: ActionTool = Field(description="Jira action requested by the user")
+    issue_key: str = Field(
+        default="",
+        description="Key of the existing ticket to update or delete, e.g. DEV-101; empty when "
+        "the user says 'this ticket' / 'the bug I just created' without a key",
     )
-    summary: str = Field(description="Short ticket title, or the work being estimated")
-    description: str = Field(description="Context and acceptance criteria, 2-5 lines")
-    issue_type: Literal["Task", "Bug", "Story"] = Field(description="Jira issue type")
-    estimate_days: float = Field(ge=0.5, le=30, description="Effort in engineer-days")
-    story_points: int = Field(ge=1, le=13, description="Closest Fibonacci story points")
-    rationale: str = Field(description="One sentence explaining the estimate")
+    summary: str = Field(default="", description="Short ticket title, or the work estimated")
+    description: str = Field(default="", description="Context and acceptance criteria, 2-5 lines")
+    issue_type: Literal["Task", "Bug", "Story", ""] = Field(
+        default="Task", description="Issue type of a new ticket, or a list filter ('' = any)"
+    )
+    assignee: str = Field(
+        default="",
+        description="'me' for the user, a person's name, 'unassigned' to clear, '' = no change",
+    )
+    status: str = Field(default="", description="Target status (update) or status filter (list)")
+    priority: str = Field(default="", description="Highest, High, Medium, Low or Lowest; '' = keep")
+    comment: str = Field(default="", description="Comment to add to the ticket, '' = none")
+    estimate_days: float = Field(default=1, ge=0.5, le=30, description="Effort in engineer-days")
+    story_points: int = Field(default=1, ge=1, le=13, description="Closest Fibonacci points")
+    rationale: str = Field(default="", description="One sentence explaining the estimate")
 
 
 def route_label(route: str) -> str:
@@ -142,6 +168,185 @@ def route_label(route: str) -> str:
 def classify(query: str, history: list[AnyMessage] | None = None) -> RouteDecision:
     """Classify one query with the production router (public contract for eval and tests)."""
     return _classify(query, history=history)
+
+
+logger = logging.getLogger(__name__)
+
+_ISSUE_KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
+MAX_LIVE_ISSUES = 3
+
+
+def issue_keys(query: str, project_key: str) -> list[str]:
+    """Jira keys of ``project_key`` named in ``query`` (case-insensitive), first 3, no repeats."""
+    prefix = f"{project_key.upper()}-"
+    keys: list[str] = []
+    for match in _ISSUE_KEY_RE.findall(query):
+        key = match.upper()
+        if key.startswith(prefix) and key not in keys:
+            keys.append(key)
+    return keys[:MAX_LIVE_ISSUES]
+
+
+def live_issue_docs(client: Any, query: str) -> list[dict[str, Any]]:
+    """Fetch the Jira issues named in ``query`` right now, as context documents.
+
+    The knowledge base is a snapshot taken at the last sync; asking about a ticket by key
+    must show its current status. Any failure (site down, token revoked) returns an empty
+    list so the indexed copy is used instead.
+    """
+    keys = issue_keys(query, get_settings().jira_project_key)
+    if not keys:
+        return []
+    try:
+        issues = client.get_issues(keys)
+    except Exception as exc:  # noqa: BLE001 - live lookup must never break the answer
+        logger.warning("Live Jira lookup of %s failed: %s", keys, exc)
+        return []
+    docs = []
+    for doc in database.jira_sections(issues):
+        meta = doc.metadata
+        meta.update(source=database.SOURCE_JIRA, live=True)
+        # same header as an indexed chunk, so citations work the same way
+        doc.page_content = f"[{meta['section_id']}] {meta['title']} (live)\n{doc.page_content}"
+        docs.append(_doc_to_dict(doc) | {"live": True})
+    return docs
+
+
+def recent_conversation(history: list[AnyMessage], turns: int = 6) -> str:
+    """The last messages as plain text, so the planner understands "this ticket"."""
+    lines = []
+    for message in history[-turns:]:
+        who = "User" if message.type == "human" else "DevMate"
+        text = message.content if isinstance(message.content, str) else str(message.content)
+        lines.append(f"{who}: {text[:400]}")
+    return "\n".join(lines) or "(none)"
+
+
+def resolve_issue_key(planned: str, query: str, history: list[AnyMessage], project_key: str) -> str:
+    """Which ticket the user means.
+
+    A key typed in the question wins; "this bug" / "the ticket you just created" means the
+    latest key of the project in the conversation; the model's guess is used last.
+    """
+    in_query = issue_keys(query, project_key)
+    if in_query:
+        return in_query[0]
+    for message in reversed(history):
+        text = message.content if isinstance(message.content, str) else str(message.content)
+        keys = issue_keys(text, project_key)
+        if keys:
+            return keys[-1]
+    planned_keys = issue_keys(planned or "", project_key)
+    return planned_keys[0] if planned_keys else ""
+
+
+def _resolve_user(client: Any, who: str) -> tuple[str, str] | dict[str, Any]:
+    """``(account_id, name)`` for ``me`` / a name / ``unassigned``, else an error for the plan."""
+    if who.strip().lower() == "unassigned":
+        return "", "Unassigned"
+    user = client.find_user(who)
+    if not user:
+        return {"error_key": "user_not_found", "who": who}
+    if "candidates" in user:
+        return {"error_key": "user_ambiguous", "who": who, "names": ", ".join(user["candidates"])}
+    return user["account_id"], user["name"]
+
+
+def prepare_action(
+    client: Any, plan: dict[str, Any], query: str, history: list[AnyMessage], role: str
+) -> dict[str, Any]:
+    """Check a plan against Jira before asking for approval.
+
+    Resolves the ticket key, the assignee's account, the workflow transition and the
+    priority, and lists the changes shown on the approval card. Problems are returned as
+    ``error_key`` (a key of ``ACTION_MESSAGES``) plus the values its message needs.
+    """
+    tool = plan.get("tool")
+    project = get_settings().jira_project_key
+    who = (plan.get("assignee") or "").strip()
+    if tool == "list_tickets":
+        resolved: dict[str, Any] = {}
+        if who:
+            user = _resolve_user(client, who)
+            if isinstance(user, dict):
+                return {**plan, **user}
+            resolved["assignee_id"] = user[0] or "unassigned"
+        if plan.get("status"):
+            resolved["status_category"] = status_category(plan["status"])
+        return {**plan, "resolved": resolved}
+    if tool not in ("update_ticket", "delete_ticket"):
+        return plan
+
+    key = resolve_issue_key(plan.get("issue_key", ""), query, history, project)
+    if not key:
+        return {**plan, "error_key": "need_key", "project": project}
+    found = client.get_issues([key])
+    if not found:
+        return {**plan, "issue_key": key, "error_key": "not_found", "key": key}
+    issue = found[0]
+    target = {
+        k: issue.get(k, "")
+        for k in ("key", "summary", "status", "assignee", "priority", "issue_type", "url")
+    }
+    plan = {**plan, "issue_key": key, "target": target}
+    if tool == "delete_ticket":
+        if role not in DELETE_ROLES:
+            return {**plan, "error_key": "delete_forbidden", "key": key}
+        return plan
+
+    changes: list[dict[str, str]] = []
+    resolved = {}
+    if who:
+        user = _resolve_user(client, who)
+        if isinstance(user, dict):
+            return {**plan, **user}
+        resolved["assignee_id"] = user[0]
+        changes.append(
+            {"label": "Assignee", "before": issue.get("assignee") or "Unassigned", "after": user[1]}
+        )
+    if plan.get("status"):
+        options = client.transitions(key)
+        chosen = pick_transition(options, plan["status"])
+        if chosen is None and "assignee_id" in resolved:
+            # some workflows only let the assignee start work: resolve it after assigning
+            resolved["status_wanted"] = plan["status"]
+            changes.append(
+                {"label": "Status", "before": issue.get("status", ""), "after": plan["status"]}
+            )
+        elif chosen is None:
+            available = ", ".join(sorted({o["to"] for o in options})) or "—"
+            return {
+                **plan,
+                "error_key": "no_transition",
+                "key": key,
+                "wanted": plan["status"],
+                "available": available,
+            }
+        elif chosen["to"] != issue.get("status"):
+            resolved["transition_id"] = chosen["id"]
+            changes.append(
+                {"label": "Status", "before": issue.get("status", ""), "after": chosen["to"]}
+            )
+    if plan.get("priority"):
+        wanted = plan["priority"].strip().lower()
+        priority = next((p for p in PRIORITIES if p.lower() == wanted), None)
+        if priority is None:
+            return {
+                **plan,
+                "error_key": "bad_priority",
+                "wanted": plan["priority"],
+                "available": ", ".join(PRIORITIES),
+            }
+        resolved["priority"] = priority
+        changes.append(
+            {"label": "Priority", "before": issue.get("priority", ""), "after": priority}
+        )
+    if (plan.get("comment") or "").strip():
+        resolved["comment"] = plan["comment"].strip()
+        changes.append({"label": "Comment", "before": "", "after": resolved["comment"]})
+    if not changes:
+        return {**plan, "error_key": "no_change", "key": key}
+    return {**plan, "resolved": resolved, "changes": changes}
 
 
 def _doc_to_dict(doc: Document) -> dict[str, Any]:
@@ -219,9 +424,13 @@ def build_graph(
         return {"response": text, "messages": [AIMessage(content=text)]}
 
     def retrieve(state: GraphState) -> dict[str, Any]:
-        """Fetch chunks the user's role may read."""
+        """Fetch chunks the user's role may read; tickets named by key come live from Jira."""
         query = state.get("search_query") or state["query"]
         docs = [_doc_to_dict(d) for d in search(query, settings.retrieval_k, state.get("role", ""))]
+        if settings.jira_live_lookup:
+            live = live_issue_docs(atlassian or get_atlassian(), state["query"])
+            fresh = {doc["section_id"] for doc in live}
+            docs = live + [doc for doc in docs if doc["section_id"] not in fresh]
         return {"documents": docs, "context": _format_context(docs)}
 
     def grade_documents(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
@@ -271,32 +480,53 @@ def build_graph(
         return {"response": text, "sources": sources, "messages": [AIMessage(content=text)]}
 
     def plan_action(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
-        """Turn the request into a structured Jira action plan (Action Agent)."""
+        """Turn the request into a Jira action plan, then check it against Jira (Action Agent).
+
+        The model only proposes; ticket keys, people, statuses and permissions are resolved
+        here so the approval card shows exactly what will change.
+        """
         planner = model.with_structured_output(ActionPlan)
+        history = state.get("messages", [])[:-1]
         messages = [
-            SystemMessage(content=ACTION_SYSTEM_PROMPT),
+            SystemMessage(content=ACTION_SYSTEM_PROMPT.format(project=settings.jira_project_key)),
+            SystemMessage(content="Recent conversation:\n" + recent_conversation(history)),
             HumanMessage(content=state["query"]),
         ]
         plan = planner.invoke(messages, {**config, "run_name": "action_plan"})
-        data = plan if isinstance(plan, dict) else plan.model_dump()
-        return {"action_plan": dict(data)}
+        data = dict(plan if isinstance(plan, dict) else plan.model_dump())
+        lang = detect_language(state["query"])
+        client = atlassian or get_atlassian()
+        try:
+            data = prepare_action(client, data, state["query"], history, state.get("role", ""))
+        except AtlassianError as exc:
+            data["error"] = ACTION_MESSAGES["failed_write"][lang].format(error=exc)
+        if data.get("error_key"):
+            data["error"] = ACTION_MESSAGES[data["error_key"]][lang].format(**data)
+        return {"action_plan": data}
 
     def approve_action(state: GraphState) -> dict[str, Any]:
-        """Pause until the user confirms or cancels the ticket (human in the loop, FR-18)."""
+        """Pause until the user confirms or cancels the change (human in the loop, FR-18)."""
         plan = state.get("action_plan", {})
         lang = detect_language(state["query"])
         project = settings.jira_project_key
+        tool = plan.get("tool", "create_ticket")
+        message_key = {"update_ticket": "confirm_update", "delete_ticket": "confirm_delete"}
         decision = interrupt(
             {
                 "type": "approval",
-                "tool": plan.get("tool", "create_ticket"),
+                "tool": tool,
                 "project": project,
+                "key": plan.get("issue_key", ""),
                 "summary": plan.get("summary", ""),
                 "description": plan.get("description", ""),
-                "issue_type": plan.get("issue_type", settings.jira_issue_type),
+                "issue_type": plan.get("issue_type") or settings.jira_issue_type,
                 "estimate_days": plan.get("estimate_days"),
                 "story_points": plan.get("story_points"),
-                "message": ACTION_MESSAGES["confirm"][lang].format(project=project),
+                "target": plan.get("target"),
+                "changes": plan.get("changes", []),
+                "message": ACTION_MESSAGES[message_key.get(tool, "confirm")][lang].format(
+                    project=project, key=plan.get("issue_key", "")
+                ),
             }
         )
         approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
@@ -308,8 +538,15 @@ def build_graph(
         tool = plan.get("tool", "create_ticket")
         lang = detect_language(state["query"])
         client = atlassian or get_atlassian()
-        if tool == "create_ticket":
+        if plan.get("error"):
+            action = {"tool": tool, "status": "rejected", "error": plan["error"]}
+            text = plan["error"]
+        elif tool == "create_ticket":
             action, text = _create_ticket(client, plan, lang)
+        elif tool in ("update_ticket", "delete_ticket"):
+            action, text = _change_ticket(client, plan, lang)
+        elif tool == "list_tickets":
+            action, text = _list_tickets(client, plan, lang)
         elif tool == "estimate_effort":
             text = ACTION_MESSAGES["estimate"][lang].format(
                 summary=plan.get("summary", ""),
@@ -321,6 +558,81 @@ def build_graph(
         else:
             action, text = _weekly_report(client, lang)
         return {"action": action, "response": text, "messages": [AIMessage(content=text)]}
+
+    def _change_ticket(client: Any, plan: dict[str, Any], lang: str) -> tuple[dict, str]:
+        tool, key = plan["tool"], plan.get("issue_key", "")
+        if not plan.get("approved"):
+            return {"tool": tool, "status": "cancelled", "key": key}, ACTION_MESSAGES[
+                "cancelled_change"
+            ][lang].format(key=key)
+        try:
+            if tool == "delete_ticket":
+                client.delete_issue(key)
+            else:
+                resolved = plan.get("resolved", {})
+                client.update_issue(
+                    key,
+                    assignee_id=resolved.get("assignee_id"),
+                    priority=resolved.get("priority"),
+                    transition_id=resolved.get("transition_id"),
+                    comment=resolved.get("comment"),
+                )
+                if resolved.get("status_wanted"):
+                    chosen = pick_transition(client.transitions(key), resolved["status_wanted"])
+                    if chosen is None:
+                        raise AtlassianError(
+                            ACTION_MESSAGES["partial_status"][lang].format(
+                                key=key, wanted=resolved["status_wanted"]
+                            )
+                        )
+                    client.update_issue(key, transition_id=chosen["id"])
+        except AtlassianError as exc:
+            return {"tool": tool, "status": "failed", "key": key, "error": str(exc)}, (
+                ACTION_MESSAGES["failed_write"][lang].format(error=exc)
+            )
+        if tool == "delete_ticket":
+            return {"tool": tool, "status": "done", "key": key}, ACTION_MESSAGES["deleted"][
+                lang
+            ].format(key=key, summary=(plan.get("target") or {}).get("summary", ""))
+        changes = "; ".join(
+            f"{c['label']}: {c['before']} → {c['after']}"
+            if c.get("before")
+            else f"{c['label']}: {c['after']}"
+            for c in plan.get("changes", [])
+        )
+        url = (plan.get("target") or {}).get("url", "")
+        text = ACTION_MESSAGES["updated"][lang].format(key=key, changes=changes, url=url)
+        return {"tool": tool, "status": "done", "key": key, "url": url}, text
+
+    def _list_tickets(client: Any, plan: dict[str, Any], lang: str) -> tuple[dict, str]:
+        resolved = plan.get("resolved", {})
+        try:
+            issues = client.search_issues(
+                assignee_id=resolved.get("assignee_id") or "",
+                status_category=resolved.get("status_category", ""),
+                issue_type=plan.get("issue_type") or "",
+                limit=20,
+            )
+        except AtlassianError as exc:
+            return {"tool": "list_tickets", "status": "failed", "error": str(exc)}, (
+                ACTION_MESSAGES["report_failed"][lang].format(error=exc)
+            )
+        project = settings.jira_project_key
+        if not issues:
+            return {"tool": "list_tickets", "status": "done", "issues": 0}, ACTION_MESSAGES[
+                "list_empty"
+            ][lang].format(project=project)
+        lines = [
+            "**"
+            + ACTION_MESSAGES["list_title"][lang].format(project=project, count=len(issues))
+            + "**"
+        ]
+        lines += [
+            f"- {i['key']} · {i.get('status', '')} · {i.get('summary', '')} "
+            f"({i.get('assignee') or 'Unassigned'})"
+            for i in issues
+        ]
+        return {"tool": "list_tickets", "status": "done", "issues": len(issues)}, "\n".join(lines)
 
     def _create_ticket(client: Any, plan: dict[str, Any], lang: str) -> tuple[dict, str]:
         if not plan.get("approved"):
@@ -395,9 +707,11 @@ def build_graph(
         return "retrieve" if state.get("route") == "rag" else "general_agent"
 
     def after_plan(state: GraphState) -> Literal["approve_action", "run_action"]:
-        """Only ticket creation needs the user's approval."""
-        tool = state.get("action_plan", {}).get("tool")
-        return "approve_action" if tool == "create_ticket" else "run_action"
+        """Every write to Jira (create, update, delete) waits for the user's approval."""
+        plan = state.get("action_plan", {})
+        if plan.get("tool") in WRITE_TOOLS and not plan.get("error"):
+            return "approve_action"
+        return "run_action"
 
     def after_grading(state: GraphState) -> Literal["rag_agent", "rewrite_query"]:
         """Retry with a rewritten query while no chunk is relevant, at most MAX_REWRITES times."""

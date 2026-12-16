@@ -136,7 +136,9 @@ def client(monkeypatch, graph):
         yield test_client
 
 
-def test_backend_pauses_and_resumes_on_the_same_thread(client, jira):
+def test_backend_pauses_and_resumes_on_the_same_thread(client, jira, monkeypatch):
+    synced: list = []
+    monkeypatch.setattr(server, "safe_sync", lambda sources=None: synced.append(sources))
     thread = str(uuid.uuid4())
     events = _events(client, _body("Create a ticket: add audit log", thread, traceId="t-a"))
     tools = [e["toolCallName"] for e in events if e["type"] == "TOOL_CALL_START"]
@@ -152,6 +154,7 @@ def test_backend_pauses_and_resumes_on_the_same_thread(client, jira):
     result = resumed[-1]["result"]
     assert result["action"]["key"] == "DEV-107" and result["trace_id"] == "t-a"
     assert len(_created(jira)) == 1
+    assert synced == [("jira",)]  # the new ticket is indexed right away
 
 
 def test_resume_without_pending_action_is_an_error(client):
@@ -184,3 +187,180 @@ def test_admin_upload_and_sources(client, tmp_path):
 def test_admin_sync(client):
     data = client.post("/admin/sync").json()
     assert data["mode"] == "mock" and data["jira"]["total"] > 0
+
+
+# --------------------------------------------------------------------------- live Jira lookup
+def _set_status(jira: AtlassianMock, key: str, status: str) -> None:
+    path = jira.folder / "jira.json"
+    issues = json.loads(path.read_text(encoding="utf-8"))
+    for issue in issues:
+        if issue["key"] == key:
+            issue["status"] = status
+    path.write_text(json.dumps(issues), encoding="utf-8")
+
+
+def _stale_index(query, k, role):  # noqa: ARG001
+    """Knowledge base snapshot taken before DEV-105 changed status."""
+    from langchain_core.documents import Document
+
+    return [
+        Document(
+            page_content="[DEV-105] Jira DEV-105\nType: Task. Status: Blocked.",
+            metadata={"section_id": "DEV-105", "title": "Jira DEV-105", "access": "all"},
+        )
+    ]
+
+
+def test_issue_keys_are_matched_case_insensitively_for_the_project_only():
+    from app.graph import issue_keys
+
+    query = "dev-105 vs DEV-105, NE-1, DEV-7, DEV-8, DEV-9"
+    assert issue_keys(query, "DEV") == ["DEV-105", "DEV-7", "DEV-8"]
+    assert issue_keys("no ticket here", "DEV") == []
+
+
+def test_question_about_a_ticket_uses_its_live_status(jira):
+    _set_status(jira, "DEV-105", "Shipped")
+    graph = build_graph(llm=FakeChatModel(), retriever=_stale_index, atlassian=jira)
+    out = run_query("What is the status of DEV-105?", str(uuid.uuid4()), graph=graph)
+    assert "Shipped" in out["response"] and "Blocked" not in out["response"]
+    assert out["sources"] == ["DEV-105"]
+
+
+def test_live_lookup_failure_falls_back_to_the_index(jira):
+    class _Down(AtlassianMock):
+        def get_issues(self, keys):  # noqa: ARG002
+            raise AtlassianError("HTTP 503")
+
+    down = _Down(jira.folder, "DEV")
+    graph = build_graph(llm=FakeChatModel(), retriever=_stale_index, atlassian=down)
+    out = run_query("What is the status of DEV-105?", str(uuid.uuid4()), graph=graph)
+    assert "Blocked" in out["response"]
+
+
+def test_sync_can_refresh_jira_only():
+    from app import database
+
+    result = database.sync_atlassian(sources=("jira",))
+    assert "jira" in result and "confluence" not in result
+
+
+# --------------------------------------------------------------------------- existing tickets
+def _issue(jira: AtlassianMock, key: str) -> dict | None:
+    return next((i for i in jira.get_issues([key])), None)
+
+
+def test_assign_the_ticket_just_created_updates_it_instead_of_creating_one(graph, jira):
+    run_query("Create a ticket: the login page crashes on Safari", "u1", graph=graph)
+    run_query("", "u1", graph=graph, resume={"approved": True})  # DEV-107
+
+    pending = run_query("assign bug này cho chính tôi", "u1", graph=graph)["pending_action"]
+    assert pending["tool"] == "update_ticket" and pending["key"] == "DEV-107"
+    assert pending["changes"] == [
+        {"label": "Assignee", "before": "Unassigned", "after": "DevMate Demo User"}
+    ]
+    assert _issue(jira, "DEV-107")["assignee"] == "Unassigned"  # nothing before approval
+
+    done = run_query("", "u1", graph=graph, resume={"approved": True})
+    assert done["action"] == {
+        "tool": "update_ticket",
+        "status": "done",
+        "key": "DEV-107",
+        "url": "mock://jira/browse/DEV-107",
+    }
+    assert _issue(jira, "DEV-107")["assignee"] == "DevMate Demo User"
+    assert [i["key"] for i in _created(jira)] == ["DEV-107"]  # no second ticket
+
+
+def test_move_status_priority_and_comment_in_one_update(graph, jira):
+    query = "Chuyển DEV-101 sang Done, đổi priority High"
+    pending = run_query(query, "u2", graph=graph)["pending_action"]
+    labels = {c["label"]: c["after"] for c in pending["changes"]}
+    assert labels == {"Status": "Done", "Priority": "High"}
+    run_query("", "u2", graph=graph, resume={"approved": True})
+    issue = _issue(jira, "DEV-101")
+    assert issue["status"] == "Done" and issue["priority"] == "High"
+
+    run_query("Thêm comment vào DEV-101: đã deploy lên staging", "u2b", graph=graph)
+    run_query("", "u2b", graph=graph, resume={"approved": True})
+    assert _issue(jira, "DEV-101")["comments"] == ["đã deploy lên staging"]
+
+
+def test_cancelled_update_changes_nothing(graph, jira):
+    run_query("Gán DEV-103 cho Le Hoa", "u3", graph=graph)
+    out = run_query("", "u3", graph=graph, resume={"approved": False})
+    assert out["action"]["status"] == "cancelled" and "không thay đổi" in out["response"]
+    assert _issue(jira, "DEV-103")["assignee"] == "Unassigned"
+
+
+def test_update_problems_are_answered_without_asking_for_approval(graph):
+    unknown = run_query("Gán DEV-101 cho Nobody Xyz", "u4", graph=graph)
+    assert unknown["pending_action"] is None and "Nobody Xyz" in unknown["response"]
+    missing = run_query("Close DEV-999", "u5", graph=graph)
+    assert missing["pending_action"] is None and "DEV-999" in missing["response"]
+    no_key = run_query("assign bug này cho tôi", "u6", graph=graph)
+    assert no_key["pending_action"] is None and "DEV-12" in no_key["response"]
+
+
+def test_only_managers_can_delete_and_only_after_approval(graph, jira):
+    employee = run_query("xoá ticket DEV-106", "d1", graph=graph, role="employee")
+    assert employee["pending_action"] is None and "Quản lý" in employee["response"]
+    assert _issue(jira, "DEV-106") is not None
+
+    pending = run_query("xoá ticket DEV-106", "d2", graph=graph, role="manager")
+    assert pending["pending_action"]["tool"] == "delete_ticket"
+    assert "vĩnh viễn" in pending["response"]
+    assert _issue(jira, "DEV-106") is not None
+    done = run_query("", "d2", graph=graph, role="manager", resume={"approved": True})
+    assert done["action"]["status"] == "done" and _issue(jira, "DEV-106") is None
+
+
+def test_list_my_tickets_needs_no_approval(graph):
+    run_query("Gán DEV-103 cho tôi", "l1", graph=graph)
+    run_query("", "l1", graph=graph, resume={"approved": True})
+    mine = run_query("my tickets", "l2", graph=graph)
+    assert mine["pending_action"] is None and mine["action"]["tool"] == "list_tickets"
+    assert "DEV-103" in mine["response"] and "DEV-101" not in mine["response"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "assign bug này cho chính tôi",
+        "Gán DEV-12 cho An",
+        "xoá DEV-12",
+        "Close DEV-5",
+        "Liệt kê các bug đang mở của tôi",
+        "đổi trạng thái DEV-3 sang Done",
+    ],
+)
+def test_keyword_router_sends_ticket_changes_to_action(query):
+    assert keyword_classify(query).route == "action"
+
+
+def test_status_that_needs_an_assignee_is_applied_after_assigning(jira):
+    class _AssigneeOnlyStart(AtlassianMock):
+        """Like Jira's classic workflow: only the assignee may start progress."""
+
+        def transitions(self, key):
+            options = super().transitions(key)
+            issue = self.get_issues([key])[0]
+            if issue.get("assignee") in ("", "Unassigned"):
+                options = [o for o in options if o["to"] != "In Progress"]
+            return options
+
+    client = _AssigneeOnlyStart(jira.folder, "DEV")
+    graph = build_graph(llm=FakeChatModel(), atlassian=client)
+    alone = run_query("Chuyển DEV-103 sang In Progress", "s1", graph=graph)
+    assert alone["pending_action"] is None and "gán DEV-103 cho tôi" in alone["response"]
+
+    pending = run_query("Gán DEV-103 cho tôi và chuyển sang In Progress", "s2", graph=graph)
+    assert {c["label"] for c in pending["pending_action"]["changes"]} == {"Assignee", "Status"}
+    run_query("", "s2", graph=graph, resume={"approved": True})
+    issue = client.get_issues(["DEV-103"])[0]
+    assert issue["assignee"] == "DevMate Demo User" and issue["status"] == "In Progress"
+
+
+def test_unknown_or_ambiguous_person_is_not_guessed(graph):
+    out = run_query("Gán DEV-101 cho Tran Khong Co", "p1", graph=graph)
+    assert out["pending_action"] is None and "Tran Khong Co" in out["response"]

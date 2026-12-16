@@ -106,27 +106,90 @@ _ACTION_PREFIX_RE = re.compile(
 )
 
 
+_KEY_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]+-\d+)\b")
+_ME = ("cho toi", "cho minh", "to me", "chinh toi", "myself", "cua toi", "cua minh", "my ")
+_NAME_RE = re.compile(r"\b(?:cho|to)\s+((?:[A-ZĐ][\w]+\s?){1,3})")
+_COMMENT_RE = re.compile(r"(?:comment|bình luận|ghi chú)[^:]*:\s*(.+)$", re.IGNORECASE)
+
+
+def _offline_status(plain: str) -> str:
+    """Target status named in an accent-free request, or ''."""
+    if any(k in plain for k in ("in progress", "dang lam", "dang xu ly")):
+        return "In Progress"
+    if any(k in plain for k in ("done", "xong", "hoan thanh", "dong ", "close", "resolve")):
+        return "Done"
+    if any(k in plain for k in ("to do", "todo", "mo lai", "reopen", "dang mo", "open")):
+        return "To Do"
+    return ""
+
+
 def default_action_plan(query: str) -> dict[str, Any]:
-    """Keyword planner of the Action Agent: tool, title, type and a size-based estimate."""
+    """Keyword planner of the Action Agent: tool, ticket key, changes and an estimate."""
     plain = _strip_accents(query)
+    key_match = _KEY_RE.search(query)
+    issue_key = key_match.group(1).upper() if key_match else ""
+    ticket_word = issue_key or any(w in plain for w in ("ticket", "bug", "task", "issue"))
     if any(k in plain for k in ("estimate", "uoc luong", "story point", "mat bao lau", "how long")):
         tool = "estimate_effort"
     elif any(k in plain for k in ("report", "bao cao", "tong hop tuan")):
         tool = "weekly_report"
+    elif ticket_word and any(k in plain for k in ("xoa ", "delete", "remove")):
+        tool = "delete_ticket"
+    elif any(k in plain for k in ("liet ke", "danh sach", "list ", "my ticket", "my bug")) or (
+        ticket_word and any(k in plain for k in ("cua toi", "cua minh", "nao dang"))
+    ):
+        tool = "list_tickets"
+    elif any(
+        k in plain
+        for k in (
+            "assign",
+            "gan ",
+            "giao ",
+            "chuyen",
+            "move",
+            "dong ",
+            "close",
+            "priority",
+            "comment",
+            "binh luan",
+            "reopen",
+            "mo lai",
+        )
+    ) and not any(k in plain for k in ("tao ", "create", "open a", "log a", "file a")):
+        tool = "update_ticket"
     else:
         tool = "create_ticket"
+
+    assignee = ""
+    if any(k in plain for k in ("unassign", "bo gan", "go assign")):
+        assignee = "unassigned"
+    elif any(k in plain for k in _ME):
+        assignee = "me"
+    elif tool in ("update_ticket", "list_tickets") and (name := _NAME_RE.search(query)):
+        assignee = name.group(1).strip()
+    priority = next(
+        (p for p in ("Highest", "High", "Medium", "Lowest", "Low") if p.lower() in plain), ""
+    )
+    comment = _COMMENT_RE.search(query)
+
     summary = _ACTION_PREFIX_RE.sub("", query).strip(" .:") or query.strip()
     summary = summary[:1].upper() + summary[1:]
     bug = any(k in plain for k in ("bug", "loi", "crash", "fix", "sua", "broken", "error"))
     words = len(re.findall(r"\w+", summary))
     days = float(min(13, max(1, words // 3)))
     points = next(p for p in (1, 2, 3, 5, 8, 13) if p >= days)
+    list_type = "Bug" if "bug" in plain else ""
     return {
         "tool": tool,
+        "issue_key": issue_key,
         "summary": summary[:120],
         "description": f"Requested via DevMate: {query.strip()}\n"
         "- Acceptance criteria: the change is implemented, tested and reviewed",
-        "issue_type": "Bug" if bug else "Task",
+        "issue_type": list_type if tool == "list_tickets" else ("Bug" if bug else "Task"),
+        "assignee": assignee if tool in ("update_ticket", "list_tickets") else "",
+        "status": _offline_status(plain) if tool in ("update_ticket", "list_tickets") else "",
+        "priority": priority if tool == "update_ticket" else "",
+        "comment": comment.group(1).strip() if comment and tool == "update_ticket" else "",
         "estimate_days": days,
         "story_points": points,
         "rationale": "Offline estimate based on the size of the request.",

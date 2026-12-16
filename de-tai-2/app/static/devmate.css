@@ -220,3 +220,10 @@ a.dm-btn-ghost:hover { background: var(--dm-accent); color: var(--dm-foreground)
 .dm-source-status { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: .85rem; }
 .dm-upload-report .dm-row span:last-child { text-align: right; }
 .dm-sync-error { color: var(--dm-destructive); text-align: right; }
+.dm-ticket-danger { border-color: var(--dm-destructive); }
+.dm-ticket-danger .dm-ticket-head .li { color: var(--dm-destructive); }
+.dm-ticket-warning { display: flex; align-items: center; gap: 6px; font-size: .82rem;
+  color: var(--dm-destructive); }
+.dm-ticket-changes { display: flex; flex-direction: column; gap: 4px; font-size: .84rem; }
+.dm-ticket-changes .dm-row { display: flex; justify-content: space-between; gap: 12px; }
+.dm-before { color: var(--dm-muted-foreground); }
