@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import server
-from app.atlassian import AtlassianError, AtlassianMock
+from app.atlassian import AtlassianError, AtlassianMock, list_filter
 from app.config import get_settings
 from app.fake_llm import FakeChatModel
 from app.graph import build_graph, route_label, run_query
@@ -365,6 +365,53 @@ def test_list_my_tickets_needs_no_approval(graph):
     mine = run_query("my tickets", "l2", graph=graph)
     assert mine["pending_action"] is None and mine["action"]["tool"] == "list_tickets"
     assert "DEV-103" in mine["response"] and "DEV-101" not in mine["response"]
+
+
+def test_open_bugs_include_the_ones_in_progress_and_in_review(graph):
+    """The planner answers "Open"; that was read as "To Do" and hid every bug someone works on."""
+    bugs = run_query("Liệt kê các bug đang mở", "l3", graph=graph)
+    assert bugs["action"]["tool"] == "list_tickets"
+    assert "DEV-101" in bugs["response"] and "DEV-104" in bugs["response"]
+    assert "DEV-102" not in bugs["response"]  # a task that is done
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("Open", "open"),
+        ("đang mở", "open"),
+        ("chưa xong", "open"),
+        ("Not Done", "open"),
+        ("To Do", "new"),
+        ("Reopened", "new"),
+        ("In Review", "indeterminate"),
+        ("Done", "done"),
+    ],
+)
+def test_status_filter_of_a_ticket_list(status, expected):
+    assert list_filter(status) == expected
+
+
+def test_estimate_names_the_work_when_the_plan_has_no_title(jira):
+    class NoTitle(FakeChatModel):
+        def with_structured_output(self, schema, **kwargs):
+            plan = super().with_structured_output(schema, **kwargs)
+            if "tool" not in schema.model_fields:
+                return plan
+            return plan | (lambda p: p.model_copy(update={"summary": ""}))
+
+    graph = build_graph(llm=NoTitle(), atlassian=jira)
+    answer = run_query("Ước lượng effort cho việc thêm SSO", "e1", graph=graph)["response"]
+    assert "SSO" in answer.splitlines()[0] and "“”" not in answer
+
+
+@pytest.mark.llm
+def test_llm_lists_every_open_bug_and_names_the_estimated_work(real_llm, jira):
+    graph = build_graph(llm=real_llm, atlassian=jira)
+    bugs = run_query("Liệt kê các bug đang mở", "o1", graph=graph)["response"]
+    assert "DEV-101" in bugs and "DEV-104" in bugs
+    estimate = run_query("Ước lượng effort cho việc thêm xuất báo cáo PDF", "o2", graph=graph)
+    assert "PDF" in estimate["response"].split("”")[0]
 
 
 @pytest.mark.parametrize(

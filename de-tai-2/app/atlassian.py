@@ -138,7 +138,10 @@ class Atlassian(Protocol):
         issue_type: str = "",
         limit: int = 20,
     ) -> list[dict[str, Any]]:
-        """Issues of the project filtered by assignee account, status category and type."""
+        """Issues of the project filtered by assignee account, status and type.
+
+        ``status_category`` is a Jira status category, or ``open`` for everything not done.
+        """
 
     def find_user(self, query: str) -> dict[str, Any] | None:
         """Resolve ``me`` or a name to ``{"account_id", "name"}`` (or ``{"candidates"}``)."""
@@ -225,6 +228,22 @@ def status_category(name: str) -> str:
     if any(w in plain for w in ("to do", "todo", "open", "reopen", "backlog", "mo lai", "can lam")):
         return "new"
     return ""
+
+
+OPEN = "open"
+_OPEN_WORDS = ("open", "dang mo", "not done", "chua xong", "chua hoan thanh", "unresolved")
+
+
+def list_filter(name: str) -> str:
+    """Status filter of a ticket list: ``open`` (everything not done) or a status category.
+
+    "Open" means something else here than in :func:`status_category`, where it is the target of
+    a move ("reopen it") and therefore only ``new``.
+    """
+    plain = _plain(name)
+    if "reopen" not in plain and any(w in plain for w in _OPEN_WORDS):
+        return OPEN
+    return status_category(name)
 
 
 def _plain(text: str) -> str:
@@ -402,7 +421,9 @@ class AtlassianCloud:
             clauses.append("assignee IS EMPTY")
         elif assignee_id:
             clauses.append(f'assignee = "{_jql_value(assignee_id)}"')
-        if status_category in STATUS_CATEGORIES:
+        if status_category == OPEN:
+            clauses.append("statusCategory != Done")
+        elif status_category in STATUS_CATEGORIES:
             name = {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}
             clauses.append(f'statusCategory = "{name[status_category]}"')
         if issue_type:
@@ -609,7 +630,9 @@ class AtlassianMock:
                 if assignee != names.get(assignee_id, assignee_id.removeprefix("mock:")):
                     continue
             category = self.MOCK_STATUSES.get(issue.get("status", ""), "new")
-            if status_category and category != status_category:
+            if status_category == OPEN and category == "done":
+                continue
+            if status_category in STATUS_CATEGORIES and category != status_category:
                 continue
             if issue_type and issue.get("issue_type", "").lower() != issue_type.lower():
                 continue

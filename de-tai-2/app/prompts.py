@@ -41,14 +41,15 @@ Say that the internal documents have no information only when every chunk is abo
 Cite the section IDs you used in square brackets right after the facts they support, using
 only IDs that appear in the context below (each chunk starts with its ID), for example
 "... is **N days** [ID]."
-Always reply in the same language as the user's question (Vietnamese or English).
+Write the whole answer in {language}, the language of the question, whatever language the context
+or the examples here use.
 
 Format the answer in Markdown so it is easy to scan:
 - Start with one short sentence that answers the question directly.
 - When there are several rules, steps or conditions, list them as "- " bullet points (or "1."
   numbered steps for a procedure), one idea per bullet, each ending with its citation.
 - Bold the key facts: numbers, amounts, deadlines and limits (e.g. **2 approvals**, **80%**).
-- Group long answers under short bold labels (e.g. **Yêu cầu**, **Ngoại lệ**) instead of headings.
+- Group long answers under short bold labels (e.g. **Requirements**, **Exceptions**), not headings.
 - No long paragraphs, no introduction or closing remarks; a one-fact answer stays one sentence.
 
 Retrieved context:
@@ -87,6 +88,7 @@ CLARIFY_MESSAGES = {
 }
 
 SOURCES_LABEL = {"vi": "Nguồn", "en": "Sources"}
+LANGUAGE_NAMES = {"vi": "Vietnamese", "en": "English"}
 
 ACTION_SYSTEM_PROMPT = """You are the Action Agent of DevMate at Tekora Software.
 The Jira project is {project}. Turn the user's latest message into exactly one action:
@@ -110,9 +112,12 @@ comment: the comment text to add, "" otherwise.
 For create_ticket: summary = short imperative title (max 12 words) in the user's language;
 description = 2-5 lines of context and acceptance criteria as "- " bullets; issue_type = "Bug" for
 defects, "Story" for user-facing features, otherwise "Task". For list_tickets issue_type is a filter
-("" = any type). For estimate_effort: estimate_days = realistic effort in engineer-days (0.5-30) for
-one mid-level engineer incl. tests and review; story_points = closest Fibonacci (1-13); rationale =
-one sentence in the user's language. Leave fields that do not apply to the chosen tool empty."""
+("" = any type). For estimate_effort: summary = the work in a few words, rationale = one sentence,
+both in the user's language.
+For create_ticket and estimate_effort always give two numbers for the same amount of work:
+estimate_days = realistic effort in engineer-days (0.5-30) for one mid-level engineer incl. tests
+and review; story_points = closest Fibonacci (1-13).
+Leave fields that do not apply to the chosen tool empty."""
 
 ACTION_MESSAGES = {
     "confirm": {

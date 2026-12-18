@@ -351,6 +351,8 @@ def test_cloud_update_delete_and_search_send_the_right_requests():
     jql = calls[6][2]["jql"]
     assert 'assignee = "acc\\"1"' in jql and 'statusCategory = "In Progress"' in jql
     assert jql.startswith("project = DEV AND") and 'issuetype = "Bug"' in jql
+    client.search_issues(status_category="open")
+    assert "statusCategory != Done" in calls[7][2]["jql"]
 
 
 def test_pick_transition_understands_vietnamese_synonyms():

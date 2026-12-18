@@ -113,6 +113,28 @@ def test_refusal_by_the_model_names_no_source():
     assert result["sources"] == [] and "Sources" not in result["response"]
 
 
+@pytest.mark.parametrize(
+    ("question", "language"),
+    [
+        ("What is the hotel lodging policy for business travel?", "English"),
+        ("Chính sách khách sạn khi đi công tác là gì?", "Vietnamese"),
+    ],
+)
+def test_rag_prompt_names_the_language_to_answer_in(question: str, language: str):
+    """Asked for "the same language as the question", the model often answered in Vietnamese."""
+    prompts: list[str] = []
+
+    class Recording(FakeChatModel):
+        def _answer(self, messages):
+            if "Retrieved context:" in str(messages[0].content):
+                prompts.append(str(messages[0].content))
+            return super()._answer(messages)
+
+    model = Recording(grade_fn=lambda question, document: True)  # noqa: ARG005
+    run_query(question, _session(), graph=build_graph(llm=model))
+    assert f"Write the whole answer in {language}" in prompts[0]
+
+
 def test_route_labels_exist_for_both_routes():
     assert route_label("rag") == ROUTE_LABELS["rag"]
     assert route_label("general") == ROUTE_LABELS["general"]
@@ -246,6 +268,21 @@ def test_llm_router_accuracy_on_sample(real_llm):
         for r in sample
     )
     assert correct / len(sample) >= 0.9
+
+
+@pytest.mark.llm
+def test_llm_answers_in_the_language_of_the_question(real_llm):
+    graph = build_graph(llm=real_llm)
+    for question, language in (
+        ("How many annual leave days do I get?", "en"),
+        ("How long is a sprint at Tekora?", "en"),
+        ("How many approvals does a pull request need?", "en"),
+        ("Một năm được nghỉ phép bao nhiêu ngày?", "vi"),
+    ):
+        result = run_query(question, _session(), graph=graph)
+        assert result["sources"], question
+        answer = result["response"].split("\n\nSources:")[0].split("\n\nNguồn:")[0]
+        assert detect_language(answer) == language, answer
 
 
 def test_router_prompt_falls_back_when_langfuse_is_down(monkeypatch):

@@ -43,7 +43,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from app import database
-from app.atlassian import AtlassianError, get_atlassian, pick_transition, status_category
+from app.atlassian import AtlassianError, get_atlassian, list_filter, pick_transition
 from app.config import get_settings
 from app.llm import get_chat_model
 from app.prompts import (
@@ -53,6 +53,7 @@ from app.prompts import (
     CONTEXTUALIZE_SYSTEM_PROMPT,
     GENERAL_SYSTEM_PROMPT,
     GRADER_SYSTEM_PROMPT,
+    LANGUAGE_NAMES,
     NO_INFO_MESSAGES,
     RAG_SYSTEM_PROMPT,
     REWRITE_SYSTEM_PROMPT,
@@ -276,7 +277,7 @@ def prepare_action(
                 return {**plan, **user}
             resolved["assignee_id"] = user[0] or "unassigned"
         if plan.get("status"):
-            resolved["status_category"] = status_category(plan["status"])
+            resolved["status_category"] = list_filter(plan["status"])
         return {**plan, "resolved": resolved}
     if tool not in ("update_ticket", "delete_ticket"):
         return plan
@@ -543,7 +544,11 @@ def build_graph(
             text = NO_INFO_MESSAGES[lang]
             return {"response": text, "sources": [], "messages": [AIMessage(content=text)]}
         messages = [
-            SystemMessage(content=RAG_SYSTEM_PROMPT.format(context=_format_context(docs))),
+            SystemMessage(
+                content=RAG_SYSTEM_PROMPT.format(
+                    context=_format_context(docs), language=LANGUAGE_NAMES[lang]
+                )
+            ),
             HumanMessage(content=_question(state)),
         ]
         answer = model.invoke(messages, config)
@@ -625,7 +630,7 @@ def build_graph(
             action, text = _list_tickets(client, plan, lang)
         elif tool == "estimate_effort":
             text = ACTION_MESSAGES["estimate"][lang].format(
-                summary=plan.get("summary", ""),
+                summary=plan.get("summary") or state["query"],
                 days=round(float(plan.get("estimate_days") or 1), 1),
                 points=plan.get("story_points") or 1,
                 rationale=plan.get("rationale", ""),

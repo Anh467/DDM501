@@ -147,8 +147,10 @@ def _offline_status(plain: str) -> str:
         return "In Progress"
     if any(k in plain for k in ("done", "xong", "hoan thanh", "dong ", "close", "resolve")):
         return "Done"
-    if any(k in plain for k in ("to do", "todo", "mo lai", "reopen", "dang mo", "open")):
+    if any(k in plain for k in ("to do", "todo", "mo lai", "reopen")):
         return "To Do"
+    if any(k in plain for k in ("dang mo", "open")):
+        return "Open"  # the word the real model uses, too
     return ""
 
 
