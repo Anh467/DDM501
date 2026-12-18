@@ -151,7 +151,7 @@ def get_settings() -> Settings:
         max_rewrites=int(_env("MAX_REWRITES", "2")),
         prompt_source=_env("PROMPT_SOURCE", "langfuse").lower(),
         router_prompt_name=_env("ROUTER_PROMPT_NAME", "devmate-router"),
-        router_prompt_version=_env("ROUTER_PROMPT_VERSION", "v1"),
+        router_prompt_version=_env("ROUTER_PROMPT_VERSION", "v2"),
         langfuse_public_key=_env("LANGFUSE_PUBLIC_KEY"),
         langfuse_secret_key=_env("LANGFUSE_SECRET_KEY"),
         langfuse_host=_env("LANGFUSE_HOST", "http://localhost:3000"),

@@ -11,6 +11,7 @@ from app.config import get_settings
 from app.fake_llm import FakeChatModel
 from app.graph import build_graph, run_query
 from app.llm import get_chat_model
+from app.prompts import read_local_router_prompt
 from scripts import improve_router, run_eval
 
 
@@ -92,3 +93,101 @@ def test_labelled_failures_keep_the_route_that_was_taken(tmp_path, monkeypatch):
     assert [(c["query"], c["predicted"], c["expected_route"]) for c in cases] == [
         ("How do I roll back?", "general", "rag")
     ]
+
+
+# --------------------------------------------------------------------- improve
+ROWS = [{"query": q, "expected_route": "rag", "type": "easy"} for q in ("a", "b", "c", "d")]
+
+
+@pytest.fixture
+def improve(monkeypatch, tmp_path):
+    """Run ``improve`` with scripted candidates: each one is the set of questions it gets right."""
+
+    def run(*candidates: set[str], attempts: int = 3) -> tuple[list[dict], list[str]]:
+        calls: list[dict] = []
+        right = {"local-v1": {"a", "b", "c"}}
+        texts = iter(range(len(candidates)))
+
+        def write(current, failures, keep, writer):  # noqa: ARG001
+            number = next(texts)
+            right["local-v2"] = candidates[number]
+            calls.append({"failures": [c["query"] for c in failures], "keep": keep})
+            return f"prompt {number}"
+
+        def score(rows, prompt, workers=8):  # noqa: ARG001
+            known = right[prompt.version]
+            predictions = [{**r, "predicted": "", "correct": r["query"] in known} for r in rows]
+            accuracy = sum(p["correct"] for p in predictions) / len(predictions)
+            return {
+                "prompt_version": prompt.version,
+                "n": len(rows),
+                "accuracy": accuracy,
+                "accuracy_by_type": {},
+                "median_latency_s": 0.0,
+                "predictions": predictions,
+            }
+
+        labelled = [
+            {"query": "x", "predicted": "general", "expected_route": "rag"},
+            {"query": "y", "predicted": "rag", "expected_route": "rag"},
+        ]
+        monkeypatch.setattr(improve_router, "load_jsonl", lambda path: ROWS)  # noqa: ARG005
+        monkeypatch.setattr(improve_router, "labelled_failures", lambda use_langfuse: labelled)  # noqa: ARG005
+        monkeypatch.setattr(improve_router, "generate_candidate", write)
+        monkeypatch.setattr(improve_router, "evaluate", score)
+        monkeypatch.setattr(improve_router, "RESULTS_DIR", tmp_path / "results")
+        monkeypatch.setattr(improve_router, "PROMPTS_DIR", tmp_path)
+        args = ["improve", "--attempts", str(attempts)]
+        improve_router.main(args)
+        return calls, [p.read_text(encoding="utf-8") for p in tmp_path.glob("router_v2.txt")]
+
+    return run
+
+
+def test_improve_keeps_the_candidate_that_fixes_most_and_breaks_nothing(openai_provider, improve):
+    breaks_c, fixes_x, fixes_nothing = (
+        {"a", "b", "d", "x"},
+        {"a", "b", "c", "x"},
+        {"a", "b", "c", "d"},
+    )
+    _, saved = improve(breaks_c, fixes_x, fixes_nothing)
+    assert saved == ["prompt 1\n"]
+
+
+def test_improve_saves_nothing_when_every_candidate_breaks_a_question(openai_provider, improve):
+    calls, saved = improve({"a", "b", "d"}, {"b", "c", "d"}, attempts=2)
+    assert len(calls) == 2 and saved == []
+
+
+def test_prompt_writer_learns_only_from_wrong_routes_and_the_dev_half(openai_provider, improve):
+    calls, _ = improve({"a", "b", "c", "d"}, attempts=1)
+    assert calls[0]["failures"] == ["x"]  # "y" was disliked, but it went to the right agent
+    assert [p["query"] for p in calls[0]["keep"]] == ["a", "c"]  # "b" and "d" stay unseen
+
+
+def test_prompt_writer_sees_what_must_not_change(monkeypatch):
+    asked: dict = {}
+
+    class Writer(FakeChatModel):
+        def _answer(self, messages):
+            asked["text"] = str(messages[-1].content)
+            return "new prompt"
+
+    monkeypatch.setattr(
+        improve_router, "get_chat_model", lambda name="": asked.update(model=name) or Writer()
+    )
+    text = improve_router.generate_candidate(
+        read_local_router_prompt("v1"),
+        [{"query": "How do I tag a release?", "expected_route": "rag", "predicted": "general"}],
+        [{"query": "What is a git tag?", "expected_route": "general"}],
+        "some-writer",
+    )
+    wrong, right = asked["text"].split("QUESTIONS IT GETS RIGHT")
+    assert text == "new prompt" and asked["model"] == "some-writer"
+    assert "How do I tag a release?" in wrong and "What is a git tag?" in right
+
+
+def test_improve_refuses_to_run_on_the_offline_model(improve):
+    """The canned answer would pass the gate and be saved as the new router prompt."""
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY"):
+        improve({"a", "b", "c", "d"})

@@ -1,0 +1,14 @@
+{"query": "Commit message viết kiểu gì?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "b588c566-2077-420d-98e1-c51a70cf57d7"}
+{"query": "Which database version should I run locally?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "7beeeaf5-d520-4de6-89be-8a29d4ce9ebc"}
+{"query": "How do I restore the previous version after a failed release?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "f43ee81e-e1b6-4734-932b-3931c211ab70"}
+{"query": "Đặt tên nhánh git thế nào cho đúng?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "9495c2c9-947c-4859-8788-67147ba07781"}
+{"query": "My ticket is 13 points, is that fine?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "990b07eb-55c5-41ba-915b-d243d7be545a"}
+{"query": "How many tests do I need to write for a new feature?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "7d7ceca9-bc68-4ee8-9a7b-8930b6cab33e"}
+{"query": "What do I do if my reviewer does not answer?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "4f8cf680-298d-444c-a765-7e32d8c2de08"}
+{"query": "Where do I keep API keys?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "3577735f-8fe1-4bc6-945f-52d68a07deb0"}
+{"query": "How should I write log messages?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "66746a28-0914-4230-9e65-5b51316c1151"}
+{"query": "What line length should I use in Python?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "67e64e64-f159-4e33-a31a-cea884b71669"}
+{"query": "How do I tag a release?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "59a86616-1928-4b4a-85ed-4a8d0188456a"}
+{"query": "How do I set up the project on my new machine?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "ab3b97dd-917c-4b85-9029-dba6c89204cd"}
+{"query": "Which branch name should I use for a bug fix?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "072166ba-1b08-40e6-983b-13540107bd61"}
+{"query": "How big can a PR be before I have to split it?", "route_taken": "general", "expected_route": "rag", "reason": "helpfulness = 0.0", "trace_id": "f1a3bbb5-a17f-4c5a-a5cd-a28af4ea6e3e"}
