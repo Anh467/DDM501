@@ -10,13 +10,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.runnables import RunnableLambda
 
 from app import server
 from app.atlassian import AtlassianError, AtlassianMock, list_filter
 from app.config import get_settings
 from app.fake_llm import FakeChatModel
 from app.graph import build_graph, route_label, run_query
-from app.router import keyword_classify
+from app.router import detect_language, keyword_classify
 from tests.test_integrations import make_docx
 
 
@@ -392,6 +393,27 @@ def test_status_filter_of_a_ticket_list(status, expected):
     assert list_filter(status) == expected
 
 
+@pytest.mark.parametrize(
+    ("query", "language"),
+    [
+        ("Create a ticket: fix the login page", "English"),
+        ("Tạo ticket sửa lỗi login", "Vietnamese"),
+    ],
+)
+def test_ticket_texts_are_written_in_the_language_of_the_request(jira, query, language):
+    prompts: list[str] = []
+
+    class Recording(FakeChatModel):
+        def with_structured_output(self, schema, **kwargs):
+            answer = super().with_structured_output(schema, **kwargs)
+            if "tool" not in schema.model_fields:
+                return answer
+            return RunnableLambda(lambda m: prompts.append(str(m[0].content)) or answer.invoke(m))
+
+    run_query(query, "w1", graph=build_graph(llm=Recording(), atlassian=jira))
+    assert f"Write summary, description and rationale in {language}" in prompts[0]
+
+
 def test_estimate_names_the_work_when_the_plan_has_no_title(jira):
     class NoTitle(FakeChatModel):
         def with_structured_output(self, schema, **kwargs):
@@ -411,7 +433,8 @@ def test_llm_lists_every_open_bug_and_names_the_estimated_work(real_llm, jira):
     bugs = run_query("Liệt kê các bug đang mở", "o1", graph=graph)["response"]
     assert "DEV-101" in bugs and "DEV-104" in bugs
     estimate = run_query("Ước lượng effort cho việc thêm xuất báo cáo PDF", "o2", graph=graph)
-    assert "PDF" in estimate["response"].split("”")[0]
+    title, reason = estimate["response"].split("”")[0], estimate["response"].split("points).")[-1]
+    assert "PDF" in title and detect_language(reason) == "vi", estimate["response"]
 
 
 @pytest.mark.parametrize(

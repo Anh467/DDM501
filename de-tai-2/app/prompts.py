@@ -109,11 +109,11 @@ assignee: "me" when the user means themselves ("cho tôi", "cho mình", "to me")
 status: target status for update_ticket or a filter for list_tickets ("To Do", "In Progress",
 "Done"...), "" otherwise. priority: Highest, High, Medium, Low or Lowest, "" for no change.
 comment: the comment text to add, "" otherwise.
-For create_ticket: summary = short imperative title (max 12 words) in the user's language;
-description = 2-5 lines of context and acceptance criteria as "- " bullets; issue_type = "Bug" for
-defects, "Story" for user-facing features, otherwise "Task". For list_tickets issue_type is a filter
-("" = any type). For estimate_effort: summary = the work in a few words, rationale = one sentence,
-both in the user's language.
+Write summary, description and rationale in {language}.
+For create_ticket: summary = short imperative title (max 12 words); description = 2-5 lines of
+context and acceptance criteria as "- " bullets; issue_type = "Bug" for defects, "Story" for
+user-facing features, otherwise "Task". For list_tickets issue_type is a filter ("" = any type).
+For estimate_effort: summary = the work in a few words, rationale = one sentence.
 For create_ticket and estimate_effort always give two numbers for the same amount of work:
 estimate_days = realistic effort in engineer-days (0.5-30) for one mid-level engineer incl. tests
 and review; story_points = closest Fibonacci (1-13).

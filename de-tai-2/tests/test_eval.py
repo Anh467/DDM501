@@ -77,6 +77,22 @@ def test_judge_gets_the_context_the_answer_was_based_on():
     assert "refusal" in run_eval.context_used(graph, session)
 
 
+def test_judge_sees_the_ticket_preview_the_user_sees():
+    """Only "I will create the following ticket" reached the judge, so it missed the details."""
+    graph = build_graph(llm=FakeChatModel())
+    result = run_query(
+        "Create a ticket: the login page crashes on Safari", str(uuid.uuid4()), graph=graph
+    )
+    shown = run_eval.shown_answer(result)
+    assert shown.startswith(result["response"])
+    assert "login page crashes on Safari" in shown and "Bug" in shown
+    assert run_eval.shown_answer({"response": "Hi", "pending_action": None}) == "Hi"
+
+
+def test_experiments_use_a_judge_that_is_not_being_compared():
+    assert run_eval.JUDGE_MODEL not in run_eval.COMPARED_MODELS.split(",")
+
+
 def test_held_out_accuracy_ignores_the_questions_used_to_write_the_prompt():
     testset = [{"query": q, "expected_route": "rag"} for q in ("a", "b", "c", "d")]
     predictions = [{"query": q, "correct": q in ("a", "c", "d")} for q in ("a", "b", "c", "d")]

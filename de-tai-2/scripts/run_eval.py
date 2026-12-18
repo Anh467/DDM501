@@ -49,6 +49,9 @@ PRICES = {
 }
 # OpenAI stops gpt-4o-mini on 2027-01-14 and names gpt-6-luna as its replacement.
 COMPARED_MODELS = "gpt-4o-mini,gpt-6-luna"
+# Not one of the compared models: gpt-4o-mini judged its own answers, and gave 0 to the right
+# answer of "What is 15% of 240?". This one was right on 19 of 19 answers with a known verdict.
+JUDGE_MODEL = "gpt-5.4-mini"
 RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 
 
@@ -101,6 +104,14 @@ def context_used(graph: Any, session_id: str) -> str:
     return state.get("context") or "(no relevant context: the correct answer is a refusal)"
 
 
+def shown_answer(result: dict[str, Any]) -> str:
+    """The answer as the user sees it: with the preview card of a change waiting for approval."""
+    card = result.get("pending_action") or {}
+    fields = ("summary", "issue_type", "description", "estimate_days", "story_points", "changes")
+    lines = [f"{name}: {card[name]}" for name in fields if card.get(name)]
+    return result["response"] + ("\n\nPreview card:\n" + "\n".join(lines) if lines else "")
+
+
 # --------------------------------------------------------------------------- E1
 def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Keyword router vs LLM router v1."""
@@ -133,10 +144,10 @@ def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- E2
-def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def experiment_e2(rows: list[dict[str, Any]], judge: str = JUDGE_MODEL) -> dict[str, Any]:
     """Plain RAG vs Corrective RAG on the questions that expect the RAG route."""
     rag_rows = [r for r in rows if r["expected_route"] == "rag"]
-    model = get_chat_model()
+    model, judge_llm = get_chat_model(), get_chat_model(judge)
     out: dict[str, Any] = {}
     for name, corrective in (("plain_rag", False), ("corrective_rag", True)):
         graph = build_graph(llm=model, corrective=corrective)
@@ -162,7 +173,7 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 false_refusals.append(float(refused))
             score = judge_faithfulness(
-                row["query"], context_used(graph, session), result["response"], llm=model
+                row["query"], context_used(graph, session), result["response"], llm=judge_llm
             )
             faith.append(score.score)
         out[name] = {
@@ -200,9 +211,11 @@ def experiment_e3(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- E4
-def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, Any]:
+def experiment_e4(
+    rows: list[dict[str, Any]], models: list[str], judge: str = JUDGE_MODEL
+) -> dict[str, Any]:
     """USD per query and answer quality per route and per model."""
-    judge_llm = get_chat_model()
+    judge_llm = get_chat_model(judge)
     table: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for model_name in models:
         graph = build_graph(llm=get_chat_model(model_name))
@@ -219,7 +232,7 @@ def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, An
                     row["query"], context_used(graph, session), result["response"], llm=judge_llm
                 ).score
             else:
-                quality = judge_helpfulness(row["query"], result["response"], llm=judge_llm).score
+                quality = judge_helpfulness(row["query"], shown_answer(result), llm=judge_llm).score
             key = f"{model_name} / {result['route']}"
             table[key]["cost"].append(usage_cost(handler))
             table[key]["quality"].append(quality)
@@ -241,7 +254,8 @@ def to_markdown(results: dict[str, Any], meta: dict[str, Any]) -> str:
     lines = [
         f"# DevMate experiments – {meta['date']}",
         "",
-        f"Provider: `{meta['provider']}`, model `{meta['model']}`, {meta['n']} questions.",
+        f"Provider: `{meta['provider']}`, model `{meta['model']}`, judge `{meta['judge']}`, "
+        f"{meta['n']} questions.",
         "",
     ]
     for name, data in results.items():
@@ -276,6 +290,7 @@ def main() -> None:
     parser.add_argument("--only", default="E1,E2,E3,E4", help="comma-separated experiments")
     parser.add_argument("--limit", type=int, default=0, help="use only the first N questions")
     parser.add_argument("--models", default=COMPARED_MODELS, help="models for E4")
+    parser.add_argument("--judge", default=JUDGE_MODEL, help="model that scores E2 and E4")
     args = parser.parse_args()
 
     rows = load_jsonl(TESTSET)
@@ -286,10 +301,10 @@ def main() -> None:
     results: dict[str, Any] = {}
     runners = {
         "E1": lambda: experiment_e1(rows),
-        "E2": lambda: experiment_e2(rows),
+        "E2": lambda: experiment_e2(rows, args.judge),
         "E3": lambda: experiment_e3(rows),
         "E4": lambda: experiment_e4(
-            sample_per_route(rows, 10), [m.strip() for m in args.models.split(",")]
+            sample_per_route(rows, 10), [m.strip() for m in args.models.split(",")], args.judge
         ),
     }
     for name, runner in runners.items():
@@ -301,6 +316,7 @@ def main() -> None:
         "date": f"{datetime.now():%Y-%m-%d %H:%M}",
         "provider": settings.llm_provider,
         "model": settings.model_name,
+        "judge": args.judge,
         "n": len(rows),
     }
     report = RESULTS_DIR / f"summary_{datetime.now():%Y%m%d_%H%M%S}.md"

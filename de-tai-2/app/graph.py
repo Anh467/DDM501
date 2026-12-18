@@ -568,14 +568,18 @@ def build_graph(
         """
         planner = model.with_structured_output(ActionPlan)
         history = state.get("messages", [])[:-1]
+        lang = detect_language(state["query"])
         messages = [
-            SystemMessage(content=ACTION_SYSTEM_PROMPT.format(project=settings.jira_project_key)),
+            SystemMessage(
+                content=ACTION_SYSTEM_PROMPT.format(
+                    project=settings.jira_project_key, language=LANGUAGE_NAMES[lang]
+                )
+            ),
             SystemMessage(content="Recent conversation:\n" + recent_conversation(history)),
             HumanMessage(content=state["query"]),
         ]
         plan = planner.invoke(messages, {**config, "run_name": "action_plan"})
         data = dict(plan if isinstance(plan, dict) else plan.model_dump())
-        lang = detect_language(state["query"])
         client = atlassian or get_atlassian()
         try:
             data = prepare_action(client, data, state["query"], history, state.get("role", ""))
