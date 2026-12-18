@@ -37,7 +37,7 @@ Tests that call OpenAI are marked `@pytest.mark.llm`; everything else must run o
 ## Ownership (one person edits a file; ask before touching the other's files)
 | Bảo | Nhật Anh |
 |---|---|
-| `app/atlassian.py`, `app/loaders.py`, `data/mock_atlassian/`, `tests/test_integrations.py`, `tests/test_action.py`, `data/company_policies.txt`, `app/database.py`, `app/router.py`, `app/prompts.py`, `prompts/`, `app/llm.py`, `app/fake_llm.py`, `app/graph.py`, `app/server.py`, `tests/test_routing.py`, `tests/test_database.py`, `tests/test_server.py`, `eval/router_testset.jsonl`, `scripts/improve_router.py` | `main.py`, `app/config.py`, `app/ui.py`, `app/observability.py`, `app/guardrails.py`, `app/auth.py`, `app/judge.py`, `app/dashboard.py`, `data/users.yaml`, `tests/mock_agui_server.py`, `docker-compose.yml`, `tests/test_observability.py`, `tests/test_auth.py`, `tests/test_guardrails.py`, `tests/test_ui.py`, `tests/test_dashboard.py`, `scripts/run_eval.py`, `README.md` |
+| `app/atlassian.py`, `app/loaders.py`, `data/mock_atlassian/`, `tests/test_integrations.py`, `tests/test_action.py`, `data/company_policies.txt`, `app/database.py`, `app/router.py`, `app/prompts.py`, `prompts/`, `app/llm.py`, `app/fake_llm.py`, `app/graph.py`, `app/server.py`, `tests/test_routing.py`, `tests/test_database.py`, `tests/test_server.py`, `eval/router_testset.jsonl`, `scripts/improve_router.py` | `main.py`, `app/config.py`, `app/ui.py`, `app/observability.py`, `app/guardrails.py`, `app/auth.py`, `app/judge.py`, `app/dashboard.py`, `data/users.yaml`, `tests/mock_agui_server.py`, `docker-compose.yml`, `tests/test_observability.py`, `tests/test_auth.py`, `tests/test_guardrails.py`, `tests/test_ui.py`, `tests/test_dashboard.py`, `scripts/run_eval.py`, `tests/test_eval.py`, `README.md` |
 
 
 Branches: `bao/...`, `nhatanh/...`; merge to `main` at tags `v1.0-lab3`, `v1.0-lab4`, `v2.0-devmate`.
@@ -60,7 +60,8 @@ route_label(route) -> "[Routed via ... Agent]"
 new_trace_id() -> str
 get_callback(trace_id, session_id, user_id, tags, metadata) -> CallbackHandler | None
 log_feedback(trace_id, value) -> bool
-update_trace(trace_id, metadata=None, tags=None) -> bool   # added to the contract, see below
+update_trace(trace_id, metadata=None, tags=None, query="") -> bool   # see below
+is_reachable() -> bool               # log_feedback returns False when Langfuse is down
 log_score(trace_id, name, value, comment=None) -> bool     # faithfulness, injection
 
 # app/guardrails.py   mask_pii(text) -> str ; detect_injection(text) -> bool
@@ -72,8 +73,12 @@ callback is created before. `app/server.py` calls `observability.update_trace(..
 exists) after each run with `route_taken`, `route_confidence`, `route_reason`,
 `router_prompt_version`, `retry_count`, `sources`, `role`, and tags `route:<r>`,
 `router_prompt:<v>`. Implementation: `Langfuse().trace(id=trace_id, metadata=..., tags=...)`.
+It also writes `input = {"query": ...}` (a resumed approval would replace the question) and
+`run_seconds` / `resume_seconds`.
 
 ### AG-UI wire format (`POST /agent`, SSE)
+Header `Authorization: Bearer <AGENT_TOKEN>`: without it the caller has employee rights and
+`/admin/*` answers 401. The UI shows `result.response` of `RUN_FINISHED`, not the streamed draft.
 Request = AG-UI `RunAgentInput` (`threadId`, `runId`, `messages`, ...) plus `traceId`,
 `sessionId`, `role`, `userId` in `forwardedProps` (or top level). Events, in order:
 `RUN_STARTED` → for each step (`router`, `retrieve`, `grade_documents`, `rewrite_query`):
@@ -81,5 +86,5 @@ Request = AG-UI `RunAgentInput` (`threadId`, `runId`, `messages`, ...) plus `tra
 `TOOL_CALL_RESULT` (JSON summary) → `TEXT_MESSAGE_START` / `TEXT_MESSAGE_CONTENT`* /
 `TEXT_MESSAGE_END` → `RUN_FINISHED` with `result = {route, label, confidence, reason, sources,
 retry_count, needs_clarification, prompt_version, action, pending_action, trace_id}`; or
-`RUN_ERROR {message, code}`. Steps also include `plan_action` / `run_action`. A paused ticket
+`RUN_ERROR {message, code}` (e.g. `BLOCKED_INPUT`, `NOTHING_TO_RESUME`). Steps also include `plan_action` / `run_action`. A paused ticket
 is answered with a request on the same thread carrying `forwardedProps.resume = {"approved": bool}`.

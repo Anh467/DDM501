@@ -1,5 +1,9 @@
 # Kế hoạch đồ án DDM501 – 2 đề tài, 4 lab
 
+> **Đây là kế hoạch ban đầu (12/12/2026), giữ lại để tham khảo.** Đề tài 2 đã đổi thành DevMate, nên
+> các phần về trợ lý lái xe và hai thư mục `lab3/`, `lab4/` bên dưới không còn đúng. Hiện trạng xem
+> [README.md](README.md) và [de-tai-2/README.md](de-tai-2/README.md).
+
 Nguồn: 4 file đề bài `labs/7.pdf`, `8.pdf`, `9.pdf`, `10.pdf` và bảng `PlanAsssignee.xlsx`.
 
 ## 1. Cấu trúc thư mục

@@ -4,12 +4,15 @@
 Corrective RAG and Self-Hosted LLM Observability.* Internal assistant of the fictional company
 **Tekora Software**.
 
+Repository: <https://github.com/Anh467/DDM501>, folder `de-tai-2`.
 
 ## Team
-| Member | Part |
-|---|---|
-| Phan Gia Bảo | Knowledge base, router, graph, Corrective RAG, AG-UI backend, router self-improvement |
-| Nhật Anh | UI, Langfuse tracing & feedback, guardrails, auth, evaluation, README |
+| Member | Student ID | Part |
+|---|---|---|
+| Phan Gia Bảo | 25MS33061 | Knowledge base, router, graph, Corrective RAG, AG-UI backend, router self-improvement |
+| Nguyễn Nhật Anh | 25MS33063 | UI, Langfuse tracing & feedback, guardrails, auth, evaluation, README |
+| Nguyễn Anh Việt | 25MS33082 | Repository, project plan, presentation |
+| Trần Văn Bảo Thắng | 25MS33078 | Code review and fixes, evaluation runs, slides |
 
 ## Architecture
 ```
@@ -75,6 +78,7 @@ cp .env.example .env                 # add OPENAI_API_KEY (leave empty = offline
 | `ROUTER_PROMPT_VERSION` | `v1` | Local prompt file used as fallback |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | – / – / `http://localhost:3000` | Lab 4 |
 | `AGENT_URL` | `http://localhost:8000/agent` | Endpoint called by Gradio |
+| `AGENT_TOKEN` | created by `main.py` | Secret shared by the chat and the backend, see [Who may do what](#who-may-do-what) |
 | `DOCS_DIR` | `data/docs` | PDF / Word / text documents; `manager/` subfolder = manager-only |
 | `ATLASSIAN_URL` / `ATLASSIAN_EMAIL` / `ATLASSIAN_API_TOKEN` | – | Atlassian Cloud site; empty token = JSON simulator |
 | `JIRA_PROJECT_KEY` / `JIRA_ISSUE_TYPE` / `JIRA_JQL` | `DEV` / `Task` / `project = DEV ORDER BY updated DESC` | Tickets created and issues indexed |
@@ -86,17 +90,28 @@ docker compose up -d            # Langfuse v2 on http://localhost:3000 (Lab 4)
 # first start creates user admin@tekora.local / devmate-admin and keys
 # pk-lf-devmate-local / sk-lf-devmate-local -> copy them into .env
 python main.py                  # backend :8000 + Gradio http://localhost:7860
-# or separately:
+# or separately, with the same AGENT_TOKEN in .env for both:
 python -m app.server            # backend only
 python main.py --ui-only        # Gradio only
 ```
 
-Call the backend directly:
+Call the backend directly (without the token you are an employee, whatever `role` says):
 ```bash
 curl -N http://localhost:8000/agent -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
   -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"What is the hotel policy for business trips?"}],
        "state":{},"tools":[],"context":[],"forwardedProps":{"traceId":"0b6c...","sessionId":"t1","role":"employee"}}'
 ```
+
+## Who may do what
+- The chat checks the password and sends `Authorization: Bearer <AGENT_TOKEN>` with every request.
+  Only then does the backend believe the `role` and open `/admin/*`. No token means employee
+  rights, a wrong token means 401.
+- The role filter is part of the vector search, so a manager-only chunk never reaches the model
+  for an employee.
+- Personal data is masked and prompt-injection phrases are refused in the chat, and again in the
+  backend for anyone who calls it directly.
+- Every Jira change waits for **Xác nhận** (Confirm). Two confirmations at the same moment run it
+  once.
 
 ## Jira, Confluence and documents
 **Atlassian Cloud.** Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>
@@ -118,8 +133,9 @@ DevMate uses the JSON simulator in `data/mock_atlassian/` (created tickets go to
   git-ignored.
 
 ```bash
-curl -s localhost:8000/admin/sources | jq     # chunks per source
-curl -s -X POST localhost:8000/admin/sync     # sync Jira + Confluence now
+AUTH="Authorization: Bearer $AGENT_TOKEN"             # the value set in .env
+curl -s -H "$AUTH" localhost:8000/admin/sources | jq  # chunks per source
+curl -s -H "$AUTH" -X POST localhost:8000/admin/sync  # sync Jira + Confluence now
 ```
 After changing `prompts/router_v1.txt`, publish it so the backend uses it:
 `python scripts/improve_router.py push --version v1`.
@@ -140,7 +156,9 @@ python scripts/improve_router.py collect               # 👎 / low faithfulness
 # label expected_output {"route": ...} in Langfuse (or eval/failure_cases.jsonl), then:
 python scripts/improve_router.py improve --push        # v2 accepted only if accuracy ≥ v1 and 0 regressions
 ```
-Results are written to `eval/results/`.
+Results are written to `eval/results/` and shown in the Admin tab. `improve --mine-testset` learns
+from the even half of the test set, so quote the **held-out** accuracy it prints, which comes from
+the odd half. An accepted prompt is only saved; it goes live after `push --version v2`.
 
 ## Sample query log
 *(offline fake model; replace with real `gpt-4o-mini` runs before submission)*
@@ -178,12 +196,14 @@ Each chat turn:
    `rag_agent` / `general_agent`) is a nested span; LLM generations carry tokens and USD cost
    (`gpt-4o-mini` price table built into Langfuse).
 3. After the run the trace gets metadata `route_taken`, `route_confidence`, `route_reason`,
-   `router_prompt_version`, `retry_count`, `sources`, `role` and tags `devmate`, `role:*`,
-   `route:*`, `router_prompt:*`.
+   `router_prompt_version`, `retry_count`, `sources`, `role`, `run_seconds` (and `resume_seconds`
+   for the part after an approval, so the wait for the user is not counted) and tags `devmate`,
+   `role:*`, `route:*`, `router_prompt:*`. The trace input is the question itself.
 4. RAG answers are judged in the background → score `faithfulness` (0–1).
 5. 👍 / 👎 → score `helpfulness` = 1.0 / 0.0 on the same trace. Blocked injections → score `injection` = 1.
 
-If Langfuse is down the chat keeps working (tracing calls never raise).
+If Langfuse is down the chat keeps working (tracing calls never raise), and a like or dislike is
+reported as not saved.
 
 ## Experiments
 ```bash
