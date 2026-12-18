@@ -62,9 +62,12 @@ language and any ticket keys. If the latest message is already a complete questi
 unchanged. Return only the question."""
 
 GRADER_SYSTEM_PROMPT = """You grade whether a retrieved document chunk is relevant to a user
-question about Tekora's internal handbook. Answer relevant=true if the chunk contains
-information that helps answer the question, even partially. Answer relevant=false if it is about
-a different topic. The question may be in Vietnamese and the chunk in English."""
+question about Tekora's internal documents. Answer relevant=true if the chunk contains information
+that helps answer the question, even partially. A rule, limit, date range or exception that answers
+the question with "no" or "only if" is relevant too: "minibar is never reimbursable" answers "can I
+claim a minibar bill?", and a list of the allowed tools answers "may I use tool X?".
+Answer relevant=false if the chunk is about a different topic, even when it shares words with the
+question. The question may be in Vietnamese and the chunk in English."""
 
 REWRITE_SYSTEM_PROMPT = """You rewrite a user question into a better search query for an English
 company handbook (Tekora Software). Translate to English if needed, expand abbreviations, and

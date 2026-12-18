@@ -56,6 +56,11 @@ _SECTION_RE = re.compile(
 SOURCE_CONFLUENCE = "confluence"
 SOURCE_JIRA = "jira"
 DOCS_SOURCE_PREFIX = "docs/"
+# "at Tekora", "Tekora's", "công ty Tekora"
+_COMPANY_RE = re.compile(
+    r"\b(?:(?:at|in|for|from|ở|tại|của)\s+)?(?:công ty\s+)?Tekora(?:\s+Software)?(?:['’]s)?\b,?",
+    re.IGNORECASE,
+)
 _ACCESS_RE = re.compile(r"^Access:\s*(?P<access>\w+)\s*$", re.MULTILINE | re.IGNORECASE)
 
 
@@ -538,6 +543,16 @@ def access_filter(role: str | None) -> dict[str, Any]:
     return {"access": {"$in": list(levels)}}
 
 
+def search_text(question: str) -> str:
+    """Return the question without the company's own name.
+
+    The name is in most documents, so it says nothing about the topic and pulled unrelated
+    sections above the one with the answer. The question stays as it is when little else is left.
+    """
+    words = _COMPANY_RE.sub(" ", question).split()
+    return re.sub(r"\s+([?.!,])", r"\1", " ".join(words)) if len(words) > 2 else question
+
+
 def retrieve(query: str, k: int = 4, role: str = "employee") -> list[Document]:
     """Return the ``k`` most similar chunks that the role is allowed to read.
 
@@ -552,7 +567,7 @@ def retrieve(query: str, k: int = 4, role: str = "employee") -> list[Document]:
     store = get_vectorstore()
     if not store.get(limit=1, include=[])["ids"]:
         ingest()
-    return store.similarity_search(query, k=k, filter=access_filter(role))
+    return store.similarity_search(search_text(query), k=k, filter=access_filter(role))
 
 
 def format_docs(docs: list[Document]) -> str:

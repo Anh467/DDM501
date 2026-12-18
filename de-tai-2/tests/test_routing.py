@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 
 from app.fake_llm import FakeChatModel
 from app.graph import ROUTE_LABELS, build_graph, route_label, run_query
@@ -278,6 +279,32 @@ def test_llm_router_accuracy_on_sample(real_llm):
         for r in sample
     )
     assert correct / len(sample) >= 0.9
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize(
+    ("question", "rule"),
+    [
+        (
+            "Can I deploy on 24 December?",
+            "No production deployment from 20 December to 3 January except P1 hotfixes.",
+        ),
+        ("Can I claim a bar bill?", "Alcohol, minibar and fines are never reimbursable."),
+    ],
+)
+def test_llm_grader_keeps_a_rule_that_says_no(real_llm, question: str, rule: str):
+    """Such rules were graded as irrelevant, and the user was told there is no information."""
+    chunk = Document(
+        f"[SEC-99] Rules\n{rule}",
+        metadata={"section_id": "SEC-99", "title": "Rules", "access": "all"},
+    )
+    graph = build_graph(
+        llm=real_llm,
+        retriever=lambda q, k, role: [chunk],  # noqa: ARG005
+        router_prompt=read_local_router_prompt("v2"),
+    )
+    result = run_query(question, _session(), graph=graph)
+    assert result["sources"] == ["SEC-99"], result["response"]
 
 
 @pytest.mark.llm
