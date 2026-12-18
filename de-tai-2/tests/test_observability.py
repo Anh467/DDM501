@@ -39,6 +39,7 @@ class RecordingClient:
 def recorder(monkeypatch) -> RecordingClient:
     client = RecordingClient()
     monkeypatch.setattr(observability, "get_client", lambda: client)
+    monkeypatch.setattr(observability, "is_reachable", lambda: True)
     return client
 
 
@@ -69,6 +70,18 @@ def test_feedback_writes_one_and_zero_to_the_right_trace(recorder):
         (trace_id, "helpfulness", 1.0),
         (trace_id, "helpfulness", 0.0),
     ]
+
+
+def test_logging_a_score_never_waits_for_the_network(recorder, monkeypatch):
+    """Judge scores are written from worker threads the graph also needs: do not block them."""
+    monkeypatch.setattr(recorder, "flush", lambda: pytest.fail("log_score must not flush"))
+    assert observability.log_score(observability.new_trace_id(), "faithfulness", 0.9)
+
+
+def test_feedback_is_not_confirmed_when_langfuse_is_down(recorder, monkeypatch):
+    monkeypatch.setattr(observability, "is_reachable", lambda: False)
+    assert observability.log_feedback(observability.new_trace_id(), 1.0) is False
+    assert recorder.scores == []
 
 
 def test_feedback_rejects_other_values(recorder):
@@ -103,8 +116,10 @@ def test_server_writes_route_taken_metadata(recorder):
         "sources": ["SEC-01"],
         "prompt_version": "local-v1",
     }
-    server.finalize_trace(props, result)
+    server.finalize_trace(props, result, "What is the travel policy?", seconds=1.234)
     update = recorder.traces[-1]
+    assert update["input"] == {"query": "What is the travel policy?"}
+    assert update["metadata"]["run_seconds"] == 1.23
     assert update["id"] == props["trace_id"]
     assert update["metadata"]["route_taken"] == "rag"
     assert update["metadata"]["route_confidence"] == 0.92
@@ -122,3 +137,12 @@ def test_langfuse_sdk_is_v2():
     import importlib.metadata
 
     assert importlib.metadata.version("langfuse").startswith("2.")
+
+
+def test_time_spent_after_an_approval_is_kept_apart(recorder):
+    props = {"trace_id": observability.new_trace_id(), "role": "employee", "resume": {}}
+    result = {"route": "action", "confidence": 0.9, "reason": "", "needs_clarification": False}
+    result |= {"retry_count": 0, "sources": [], "prompt_version": "local-v1"}
+    server.finalize_trace(props, result, "Create a ticket", seconds=0.5)
+    metadata = recorder.traces[-1]["metadata"]
+    assert metadata["resume_seconds"] == 0.5 and "run_seconds" not in metadata

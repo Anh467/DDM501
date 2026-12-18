@@ -19,6 +19,16 @@ RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 MAX_PAGES = 10
 
 
+def turn_seconds(metadata: dict[str, Any], latency: float) -> float:
+    """Processing time of a turn, without the time a person took to approve it.
+
+    Langfuse measures from the first to the last span, so a Jira change confirmed after five
+    minutes would count as a five-minute answer. The backend therefore times each run itself.
+    """
+    runs = [metadata[k] for k in ("run_seconds", "resume_seconds") if metadata.get(k) is not None]
+    return float(sum(runs)) if runs else latency
+
+
 def fetch_turns(days: int = 7) -> list[dict[str, Any]]:
     """Return recent DevMate traces as dicts: id, route, cost, latency, prompt_version."""
     client = observability.get_client()
@@ -35,7 +45,7 @@ def fetch_turns(days: int = 7) -> list[dict[str, Any]]:
                     "id": trace.id,
                     "route": meta.get("route_taken", "unknown"),
                     "cost": float(getattr(trace, "total_cost", 0.0) or 0.0),
-                    "latency": float(getattr(trace, "latency", 0.0) or 0.0),
+                    "latency": turn_seconds(meta, float(getattr(trace, "latency", 0.0) or 0.0)),
                     "prompt_version": meta.get("router_prompt_version", "unknown"),
                 }
             )

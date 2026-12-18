@@ -18,6 +18,8 @@ import uuid
 from functools import lru_cache
 from typing import Any
 
+import httpx
+
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,18 @@ def is_valid_trace_id(trace_id: str | None) -> bool:
 def langfuse_host() -> str:
     """Return the configured Langfuse host (``http://localhost:3000`` by default)."""
     return get_settings().langfuse_host
+
+
+def is_reachable(timeout: float = 1.5) -> bool:
+    """Return True when the Langfuse server answers its health check.
+
+    The SDK queues events and drops them silently when the server is down, so this is the only
+    way to tell the user whether a like or dislike was really saved.
+    """
+    try:
+        return httpx.get(f"{langfuse_host()}/api/public/health", timeout=timeout).is_success
+    except httpx.HTTPError:
+        return False
 
 
 @lru_cache(maxsize=1)
@@ -104,9 +118,18 @@ def get_callback(
 
 
 def update_trace(
-    trace_id: str, metadata: dict[str, Any] | None = None, tags: list[str] | None = None
+    trace_id: str,
+    metadata: dict[str, Any] | None = None,
+    tags: list[str] | None = None,
+    query: str = "",
 ) -> bool:
     """Upsert metadata and tags on an existing trace (e.g. ``route_taken``).
+
+    Args:
+        trace_id: Trace to update.
+        metadata: Values merged into the trace metadata.
+        tags: Trace tags.
+        query: The user's question, written as the trace input ``{"query": ...}``.
 
     Returns:
         True when the update was queued.
@@ -118,6 +141,8 @@ def update_trace(
         kwargs: dict[str, Any] = {"id": trace_id, "metadata": metadata or {}}
         if tags:
             kwargs["tags"] = tags
+        if query:
+            kwargs["input"] = {"query": query}
         client.trace(**kwargs)
         return True
     except Exception as exc:  # noqa: BLE001
@@ -144,17 +169,22 @@ def log_score(trace_id: str, name: str, value: float, comment: str | None = None
         client.score(
             trace_id=trace_id, name=name, value=float(value), data_type="NUMERIC", comment=comment
         )
-        client.flush()
-        return True
+        return True  # sent by the SDK's own thread; flushing here would hold a worker thread
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not log score %s on %s: %s", name, trace_id, exc)
         return False
 
 
 def log_feedback(trace_id: str, value: float, comment: str | None = None) -> bool:
-    """Record 👍 (1.0) / 👎 (0.0) as the ``helpfulness`` score of a trace (C15, FR-10)."""
+    """Record 👍 (1.0) / 👎 (0.0) as the ``helpfulness`` score of a trace (C15, FR-10).
+
+    Returns:
+        False when the score could not be saved, so the UI never confirms a lost click.
+    """
     if value not in (0.0, 1.0):
         raise ValueError("feedback must be 1.0 (👍) or 0.0 (👎)")
+    if not is_reachable():
+        return False
     return log_score(trace_id, FEEDBACK_SCORE, value, comment)
 
 

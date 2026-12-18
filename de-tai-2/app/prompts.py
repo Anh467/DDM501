@@ -118,8 +118,8 @@ ACTION_MESSAGES = {
     "confirm": {
         "vi": "Mình sẽ tạo ticket Jira dưới đây trong project {project}. Bấm **Xác nhận** để tạo "
         "hoặc **Huỷ** để bỏ qua.",
-        "en": "I will create the following Jira ticket in project {project}. Click **Confirm** "
-        "to create it or **Cancel** to skip.",
+        "en": "I will create the following Jira ticket in project {project}. Click **Xác nhận** "
+        "(Confirm) to create it or **Huỷ** (Cancel) to skip.",
     },
     "created": {
         "vi": "Đã tạo ticket **{key}**: {summary} ({url}).",
@@ -150,14 +150,14 @@ ACTION_MESSAGES = {
     "confirm_update": {
         "vi": "Mình sẽ cập nhật ticket **{key}** như dưới đây. Bấm **Xác nhận** để áp dụng hoặc "
         "**Huỷ** để bỏ qua.",
-        "en": "I will update ticket **{key}** as shown below. Click **Confirm** to apply or "
-        "**Cancel** to skip.",
+        "en": "I will update ticket **{key}** as shown below. Click **Xác nhận** (Confirm) to "
+        "apply or **Huỷ** (Cancel) to skip.",
     },
     "confirm_delete": {
         "vi": "Mình sẽ **xoá vĩnh viễn** ticket **{key}** trên Jira, không khôi phục được. Bấm "
         "**Xác nhận** để xoá hoặc **Huỷ** để giữ lại.",
         "en": "I will **permanently delete** ticket **{key}** in Jira; this cannot be undone. "
-        "Click **Confirm** to delete or **Cancel** to keep it.",
+        "Click **Xác nhận** (Confirm) to delete or **Huỷ** (Cancel) to keep it.",
     },
     "updated": {
         "vi": "Đã cập nhật **{key}**: {changes} ({url}).",

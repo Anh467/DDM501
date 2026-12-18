@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,9 @@ def test_jira_failure_is_reported_not_raised():
 
 
 # --------------------------------------------------------------------------- AG-UI backend
+AUTH = {"Authorization": "Bearer test-token"}
+
+
 def _body(text: str, thread: str, **props) -> dict:
     messages = [{"id": "m1", "role": "user", "content": text}] if text else []
     return {
@@ -157,6 +161,29 @@ def test_backend_pauses_and_resumes_on_the_same_thread(client, jira, monkeypatch
     assert synced == [("jira",)]  # the new ticket is indexed right away
 
 
+def test_two_confirmations_at_once_create_one_ticket(client, jira, monkeypatch):
+    monkeypatch.setattr(server, "safe_sync", lambda sources=None: None)
+    thread = str(uuid.uuid4())
+    _events(client, _body("Create a ticket: add audit log", thread))
+    confirm = _body("", thread, resume={"approved": True})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = list(pool.map(lambda body: _events(client, body), [confirm, confirm]))
+    assert sorted(run[-1]["type"] for run in runs) == ["RUN_ERROR", "RUN_FINISHED"]
+    assert len(_created(jira)) == 1
+
+
+def test_resumed_turn_keeps_the_original_question_on_its_trace(client, monkeypatch):
+    monkeypatch.setattr(server, "safe_sync", lambda sources=None: None)
+    questions: list[str] = []
+    monkeypatch.setattr(
+        server, "finalize_trace", lambda props, result, query, **kw: questions.append(query)
+    )
+    thread, question = str(uuid.uuid4()), "Create a ticket: add audit log"
+    _events(client, _body(question, thread))
+    _events(client, _body("", thread, resume={"approved": True}))
+    assert questions == [question, question]
+
+
 def test_resume_without_pending_action_is_an_error(client):
     events = _events(client, _body("", str(uuid.uuid4()), resume={"approved": True}))
     assert events[-1]["type"] == "RUN_ERROR" and events[-1]["code"] == "NOTHING_TO_RESUME"
@@ -171,21 +198,38 @@ def test_admin_upload_and_sources(client, tmp_path):
             "/admin/upload",
             files=[("files", ("wifi.docx", w)), ("files", ("old.doc", b))],
             data={"access": "manager"},
+            headers=AUTH,
         )
     report = {item["file"]: item for item in response.json()["files"]}
     assert report["wifi.docx"]["ok"] and report["wifi.docx"]["access"] == "manager"
     assert not report["old.doc"]["ok"]
     saved = get_settings().docs_dir / "manager" / "wifi.docx"
     assert saved.exists()
-    sources = client.get("/admin/sources").json()
+    sources = client.get("/admin/sources", headers=AUTH).json()
     assert sources["atlassian_mode"] == "mock"
     assert any(row["source"] == "docs/manager/wifi.docx" for row in sources["sources"])
     saved.unlink()
-    assert client.post("/admin/upload", files=[], data={"access": "x"}).status_code in (400, 422)
+    empty = client.post("/admin/upload", files=[], data={"access": "x"}, headers=AUTH)
+    assert empty.status_code in (400, 422)
+
+
+def test_unreadable_upload_keeps_the_stored_file(client):
+    def upload(data: bytes) -> dict:
+        files = [("files", ("parking.txt", data))]
+        response = client.post("/admin/upload", files=files, data={"access": "all"}, headers=AUTH)
+        return response.json()["files"][0]
+
+    original = b"Parking: every employee gets one free slot at building B."
+    assert upload(original)["ok"]
+    report = upload(b"   ")
+    assert not report["ok"] and "parking.txt" in report["error"]
+    saved = get_settings().docs_dir / "parking.txt"
+    assert saved.read_bytes() == original
+    saved.unlink()
 
 
 def test_admin_sync(client):
-    data = client.post("/admin/sync").json()
+    data = client.post("/admin/sync", headers=AUTH).json()
     assert data["mode"] == "mock" and data["jira"]["total"] > 0
 
 

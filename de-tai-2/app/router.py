@@ -40,7 +40,13 @@ class RouteDecision(BaseModel):
 
 
 _VI_CHARS = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]")
-_VI_WORDS = re.compile(r"\b(khong|chinh sach|cong ty|bao nhieu|la gi|xin chao|minh|toi|ban)\b")
+# Vietnamese typed without accents: one phrase that cannot be English is enough, while words that
+# are also English or names ("ban", "Minh") only count when two of them appear.
+_VI_PHRASES = re.compile(
+    r"\b(khong|chinh sach|quy trinh|quy dinh|cong ty|cong tac|nghi phep|bao nhieu|bao lau|la gi|"
+    r"the nao|lam sao|may ngay|xin chao|cua toi|cua minh|cho toi|cho minh|giup)\b"
+)
+_VI_HINTS = re.compile(r"\b(ban|minh|toi|cho|cua|nay|voi|duoc|cac|nhung)\b")
 
 
 def detect_language(text: str) -> str:
@@ -53,7 +59,9 @@ def detect_language(text: str) -> str:
         ``vi`` or ``en``.
     """
     lowered = text.lower()
-    return "vi" if _VI_CHARS.search(lowered) or _VI_WORDS.search(lowered) else "en"
+    if _VI_CHARS.search(lowered) or _VI_PHRASES.search(lowered):
+        return "vi"
+    return "vi" if len(set(_VI_HINTS.findall(lowered))) >= 2 else "en"
 
 
 def _strip_accents(text: str) -> str:

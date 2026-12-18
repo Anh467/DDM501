@@ -42,3 +42,9 @@ def test_satisfaction_by_prompt():
 def test_dashboard_without_langfuse_does_not_crash():
     data = dashboard.build_dashboard(7)
     assert data["error"] and data["turns"] == 0
+
+
+def test_latency_leaves_out_the_time_a_person_takes_to_approve():
+    approved = {"run_seconds": 1.5, "resume_seconds": 0.5}
+    assert dashboard.turn_seconds(approved, 300.0) == 2.0
+    assert dashboard.turn_seconds({}, 3.0) == 3.0  # traces written by older versions

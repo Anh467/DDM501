@@ -46,6 +46,7 @@ os.environ.update(
         "CONFLUENCE_SPACES": "ENG,HR",
         "CONFLUENCE_MANAGER_SPACES": "MGMT",
         "ATLASSIAN_SYNC_MINUTES": "0",
+        "AGENT_TOKEN": "test-token",
     }
 )
 

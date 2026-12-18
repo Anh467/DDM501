@@ -7,6 +7,7 @@ directly in other modules.
 from __future__ import annotations
 
 import os
+import secrets
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -57,6 +58,8 @@ class Settings:
         agent_url: URL of the AG-UI endpoint the Gradio front end calls.
         server_host: Bind host of the FastAPI backend.
         server_port: Bind port of the FastAPI backend.
+        agent_token: Secret shared by the chat server and the backend. Only a caller that sends
+            it may name a role or use ``/admin/*``; everyone else has employee rights.
         auth_enabled: Require login on the Gradio UI.
         ui_port: Port of the Gradio UI.
         docs_dir: Folder of extra documents (PDF, Word, text); ``manager/`` holds manager-only.
@@ -95,6 +98,7 @@ class Settings:
     agent_url: str
     server_host: str
     server_port: int
+    agent_token: str
     auth_enabled: bool
     ui_port: int
     docs_dir: Path
@@ -154,6 +158,7 @@ def get_settings() -> Settings:
         agent_url=_env("AGENT_URL", "http://localhost:8000/agent"),
         server_host=_env("SERVER_HOST", "127.0.0.1"),
         server_port=int(_env("SERVER_PORT", "8000")),
+        agent_token=_env("AGENT_TOKEN"),
         auth_enabled=_env("AUTH_ENABLED", "true").lower() in ("1", "true", "yes"),
         ui_port=int(_env("UI_PORT", "7860")),
         docs_dir=_path("DOCS_DIR", "data/docs"),
@@ -170,3 +175,14 @@ def get_settings() -> Settings:
         atlassian_sync_minutes=int(_env("ATLASSIAN_SYNC_MINUTES", "5")),
         jira_live_lookup=_env("JIRA_LIVE_LOOKUP", "true").lower() not in ("0", "false", "no"),
     )
+
+
+def ensure_agent_token() -> None:
+    """Create a token for this run when ``AGENT_TOKEN`` is not set.
+
+    Enough when the backend and the chat run in one process (``python main.py``). Two separate
+    processes need the same ``AGENT_TOKEN`` in ``.env``.
+    """
+    if not _env("AGENT_TOKEN"):
+        os.environ["AGENT_TOKEN"] = secrets.token_urlsafe(32)
+        get_settings.cache_clear()

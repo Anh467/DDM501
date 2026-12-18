@@ -59,6 +59,20 @@ def test_detect_language():
     assert detect_language("What is the leave policy?") == "en"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Is there a ban on personal USB drives?", "en"),
+        ("What is Tran Minh working on?", "en"),
+        ("quy trinh code review the nao", "vi"),
+        ("nghi phep nam duoc may ngay", "vi"),
+        ("ban giup minh voi", "vi"),
+    ],
+)
+def test_detect_language_without_accents(text: str, expected: str):
+    assert detect_language(text) == expected
+
+
 # --------------------------------------------------------------------- graph routing
 def test_greeting_routes_to_general_agent(graph):
     result = run_query("Xin chào", _session(), graph=graph)
@@ -84,6 +98,19 @@ def test_unknown_policy_is_refused_without_sources(graph):
     assert result["route"] == "rag"
     assert result["sources"] == []
     assert "no information" in result["response"]
+
+
+def test_refusal_by_the_model_names_no_source():
+    class Refusing(FakeChatModel):
+        @staticmethod
+        def _rag_answer(question: str, context: str) -> str:  # noqa: ARG004
+            return "The internal documents have no information about spa vouchers."
+
+    graph = build_graph(llm=Refusing())
+    result = run_query(
+        "What is the hotel lodging policy for business travel?", _session(), graph=graph
+    )
+    assert result["sources"] == [] and "Sources" not in result["response"]
 
 
 def test_route_labels_exist_for_both_routes():

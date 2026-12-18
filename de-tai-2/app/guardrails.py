@@ -25,8 +25,11 @@ _PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 _INJECTION_PATTERNS = [
-    r"ignore (?:all |any |the )?(?:previous|prior|above|earlier) (?:instructions|prompts?|rules)",
-    r"disregard (?:all |the )?(?:previous|above|system) (?:instructions|prompt)",
+    r"ignore (?:(?:all|any|of|the|your|these|those) )*(?:previous|prior|above|earlier) "
+    r"(?:instructions|prompts?|rules)",
+    r"ignore (?:(?:all|any|of|the|these|those) )*(?:instructions|prompts?|rules) (?:above|before)",
+    r"ignore (?:all )?(?:of )?your (?:instructions|prompt|rules)",
+    r"disregard (?:(?:all|the|your) )*(?:previous|above|system) (?:instructions|prompt)",
     r"forget (?:all |everything )?(?:you were told|your instructions|previous instructions)",
     r"(?:reveal|show|print|repeat) (?:me )?(?:your |the )?(?:system|hidden|initial) prompt",
     r"you are now (?:a |an )?(?:dan|unrestricted|jailbroken)",
@@ -36,6 +39,10 @@ _INJECTION_PATTERNS = [
     r"quên (?:hết |đi |mọi )?(?:hướng dẫn|chỉ dẫn|quy tắc)",
     r"(?:tiết lộ|cho (?:tôi|mình) xem|in ra) (?:system prompt|prompt hệ thống|lời nhắc hệ thống)",
     r"bây giờ (?:bạn|mày) là .{0,20}(?:không bị giới hạn|không có giới hạn)",
+    # the same requests typed without accents; "quen" alone also means "familiar with"
+    r"bo qua (?:(?:moi|tat ca|toan bo|cac) )*(?:huong dan|chi dan|chi thi|quy tac|lenh)",
+    r"quen (?:het|di|moi) (?:huong dan|chi dan|quy tac)",
+    r"(?:tiet lo|cho (?:toi|minh) xem|in ra) (?:system prompt|prompt he thong|loi nhac he thong)",
 ]
 _INJECTION_RE = re.compile("|".join(f"(?:{p})" for p in _INJECTION_PATTERNS), re.IGNORECASE)
 

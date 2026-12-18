@@ -551,9 +551,9 @@ def build_graph(
         available = [d["section_id"] for d in docs]
         text = _drop_unknown_citations(text, set(available))
         cited = [s for s in dict.fromkeys(_CITATION_RE.findall(text)) if s in available]
-        sources = cited or list(dict.fromkeys(available))
-        text += _sources_footer(sources, docs, lang)
-        return {"response": text, "sources": sources, "messages": [AIMessage(content=text)]}
+        if cited:  # no citation means no claim to support, usually "no information"
+            text += _sources_footer(cited, docs, lang)
+        return {"response": text, "sources": cited, "messages": [AIMessage(content=text)]}
 
     def plan_action(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         """Turn the request into a Jira action plan, then check it against Jira (Action Agent).
