@@ -29,6 +29,7 @@ cd de-tai-2
 docker compose up -d
 uv venv -p 3.11 venv && source venv/bin/activate && uv pip install -r requirements.txt
 cp .env.example .env        # add OPENAI_API_KEY and the Langfuse keys, see de-tai-2/README.md
+python scripts/improve_router.py push --version v2   # once: publish the router prompt in Langfuse
 python main.py
 ```
 

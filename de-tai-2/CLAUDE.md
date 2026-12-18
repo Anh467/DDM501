@@ -7,6 +7,7 @@ yêu cầu dự án". **When this file or the spec conflicts with the original l
 ```bash
 uv venv -p 3.11 venv && source venv/bin/activate && uv pip install -r requirements.txt
 cp .env.example .env            # empty OPENAI_API_KEY = offline fake model
+python scripts/improve_router.py push --version v2   # once per Langfuse: publish the router prompt
 python main.py                  # backend :8000 + Gradio :7860
 pytest -m "not llm"             # offline tests, no key needed
 ruff check .                    # must pass before every merge
@@ -37,7 +38,7 @@ Tests that call OpenAI are marked `@pytest.mark.llm`; everything else must run o
 ## Ownership (one person edits a file; ask before touching the other's files)
 | Bảo | Nhật Anh |
 |---|---|
-| `app/atlassian.py`, `app/loaders.py`, `data/mock_atlassian/`, `tests/test_integrations.py`, `tests/test_action.py`, `data/company_policies.txt`, `app/database.py`, `app/router.py`, `app/prompts.py`, `prompts/`, `app/llm.py`, `app/fake_llm.py`, `app/graph.py`, `app/server.py`, `tests/test_routing.py`, `tests/test_database.py`, `tests/test_server.py`, `eval/router_testset.jsonl`, `scripts/improve_router.py` | `main.py`, `app/config.py`, `app/ui.py`, `app/observability.py`, `app/guardrails.py`, `app/auth.py`, `app/judge.py`, `app/dashboard.py`, `data/users.yaml`, `tests/mock_agui_server.py`, `docker-compose.yml`, `tests/test_observability.py`, `tests/test_auth.py`, `tests/test_guardrails.py`, `tests/test_ui.py`, `tests/test_dashboard.py`, `scripts/run_eval.py`, `tests/test_eval.py`, `README.md` |
+| `app/atlassian.py`, `app/loaders.py`, `data/mock_atlassian/`, `tests/test_integrations.py`, `tests/test_action.py`, `data/company_policies.txt`, `app/database.py`, `app/router.py`, `app/prompts.py`, `prompts/`, `app/llm.py`, `app/fake_llm.py`, `app/graph.py`, `app/server.py`, `tests/test_routing.py`, `tests/test_database.py`, `tests/test_server.py`, `eval/router_testset.jsonl`, `eval/router_fresh.jsonl`, `eval/failure_cases.jsonl`, `scripts/improve_router.py` | `main.py`, `app/config.py`, `app/ui.py`, `app/observability.py`, `app/guardrails.py`, `app/auth.py`, `app/judge.py`, `app/dashboard.py`, `data/users.yaml`, `tests/mock_agui_server.py`, `docker-compose.yml`, `tests/test_observability.py`, `tests/test_auth.py`, `tests/test_guardrails.py`, `tests/test_ui.py`, `tests/test_dashboard.py`, `scripts/run_eval.py`, `tests/test_eval.py`, `README.md` |
 
 
 Branches: `bao/...`, `nhatanh/...`; merge to `main` at tags `v1.0-lab3`, `v1.0-lab4`, `v2.0-devmate`.
@@ -63,6 +64,11 @@ log_feedback(trace_id, value) -> bool
 update_trace(trace_id, metadata=None, tags=None, query="") -> bool   # see below
 is_reachable() -> bool               # log_feedback returns False when Langfuse is down
 log_score(trace_id, name, value, comment=None) -> bool     # faithfulness, injection
+add_exact_cost(handler) -> handler   # sends the real cost: Langfuse v2 ignores cached tokens
+
+# app/llm.py
+get_chat_model(name="") -> BaseChatModel   # default MODEL_NAME
+cost_usd(model, usage) -> (input, output) | None           # one price table: PRICES
 
 # app/guardrails.py   mask_pii(text) -> str ; detect_injection(text) -> bool
 # app/auth.py         authenticate(username, password) -> bool ; get_user(username) -> User
