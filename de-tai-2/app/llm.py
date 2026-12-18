@@ -11,16 +11,28 @@ from langchain_core.language_models import BaseChatModel
 
 from app.config import get_settings
 
+# These models refuse every temperature but their own default, so none is sent to them.
+_DEFAULT_TEMPERATURE_ONLY = ("gpt-6",)
 
-def get_chat_model() -> BaseChatModel:
-    """Return the configured chat model with streaming and token usage enabled."""
+
+def get_chat_model(name: str = "") -> BaseChatModel:
+    """Return a chat model with streaming and token usage enabled.
+
+    Args:
+        name: Model to use instead of ``MODEL_NAME`` (experiment E4 compares several).
+
+    Returns:
+        The OpenAI model, or the offline model when ``LLM_PROVIDER=fake``.
+    """
     settings = get_settings()
     if settings.llm_provider == "openai":
         from langchain_openai import ChatOpenAI
 
+        model = name or settings.model_name
+        fixed = model.startswith(_DEFAULT_TEMPERATURE_ONLY)
         return ChatOpenAI(
-            model=settings.model_name,
-            temperature=settings.temperature,
+            model=model,
+            temperature=None if fixed else settings.temperature,
             api_key=settings.openai_api_key,
             streaming=True,
             stream_usage=True,  # token counts are needed for cost tracking while streaming

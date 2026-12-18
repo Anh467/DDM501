@@ -54,12 +54,14 @@ compensation, internal documents, Confluence pages, status of Jira tickets), "ac
 Jira ticket, estimate effort, write the weekly report) or "general" (greetings, general
 programming, maths, general knowledge, follow-ups).
 
-Below is the current prompt and questions it misrouted, with the correct route.
+Below are the current prompt and the questions it got wrong. Each one names its correct route, and
+that label is always right.
 Write an improved prompt that:
 - keeps every rule and example of the current prompt that is still correct,
 - adds rules and a few short examples that generalise the mistakes (do not just list them all),
+- sends every question below to its correct route: no rule or example may say otherwise,
 - keeps asking for route, confidence (0-1, below 0.6 only when truly ambiguous) and reason.
-Return ONLY the new prompt text."""
+Return ONLY the new prompt text, without the list of questions below."""
 
 
 # --------------------------------------------------------------------------- data
@@ -86,7 +88,12 @@ def _langfuse():  # noqa: ANN202
 def labelled_failures(use_langfuse: bool = True) -> list[dict[str, Any]]:
     """Return failure cases that have a human label, from Langfuse and the local file."""
     cases = [
-        {"query": c["query"], "expected_route": c["expected_route"], "origin": "local"}
+        {
+            "query": c["query"],
+            "predicted": c.get("route_taken"),
+            "expected_route": c["expected_route"],
+            "origin": "local",
+        }
         for c in load_jsonl(FAILURES_FILE)
         if c.get("expected_route") in ("rag", "general", "action")
     ]
@@ -96,7 +103,15 @@ def labelled_failures(use_langfuse: bool = True) -> list[dict[str, Any]]:
                 expected = (item.expected_output or {}).get("route")
                 query = (item.input or {}).get("query")
                 if query and expected in ("rag", "general", "action"):
-                    cases.append({"query": query, "expected_route": expected, "origin": "langfuse"})
+                    taken = (item.metadata or {}).get("route_taken")
+                    cases.append(
+                        {
+                            "query": query,
+                            "predicted": taken,
+                            "expected_route": expected,
+                            "origin": "langfuse",
+                        }
+                    )
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] cannot read Langfuse dataset {DATASET_NAME}: {exc}")
     unique = {c["query"]: c for c in cases}
@@ -274,12 +289,25 @@ def cmd_collect(args: argparse.Namespace) -> None:
     print(f"{added} new failure cases. Label expected_route in Langfuse or {FAILURES_FILE}.")
 
 
+def describe_failure(case: dict[str, Any]) -> str:
+    """One line about a failure for the LLM that writes the next prompt.
+
+    It names the correct route and the wrong one: a bare ``question -> general`` in a list of
+    misrouted questions was read as "wrongly sent to general", and the label was learnt backwards.
+    """
+    expected, taken = case["expected_route"], case.get("predicted")
+    wrong = f', wrongly sent to "{taken}"' if taken and taken != expected else ""
+    return f'- "{case["query"]}" (correct route: "{expected}"{wrong})'
+
+
 def generate_candidate(current: RouterPrompt, failures: list[dict[str, Any]]) -> str:
     """Ask the LLM for an improved router prompt that fixes the failures."""
-    cases = "\n".join(f'- "{c["query"]}" -> {c["expected_route"]}' for c in failures)
+    cases = "\n".join(describe_failure(c) for c in failures)
     messages = [
         SystemMessage(content=META_PROMPT),
-        HumanMessage(content=f"CURRENT PROMPT:\n{current.text}\n\nMISROUTED QUESTIONS:\n{cases}"),
+        HumanMessage(
+            content=f"CURRENT PROMPT:\n{current.text}\n\nQUESTIONS IT GOT WRONG:\n{cases}"
+        ),
     ]
     answer = get_chat_model().invoke(messages)
     return str(answer.content).strip()

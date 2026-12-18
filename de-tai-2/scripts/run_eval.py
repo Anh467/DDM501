@@ -4,7 +4,7 @@ Owner: Nhật Anh (N7).
 
     python scripts/run_eval.py                         # all experiments, full test set
     python scripts/run_eval.py --only E1,E2 --limit 30 # subset, first 30 questions
-    python scripts/run_eval.py --models gpt-4o-mini,gpt-4.1-nano   # models compared in E4
+    python scripts/run_eval.py --models gpt-4o-mini,gpt-6-luna   # models compared in E4
 
 E1  keyword router vs LLM router v1: accuracy, latency, cost
 E2  plain RAG vs Corrective RAG: faithfulness, correct refusals on non-existent policies
@@ -30,47 +30,42 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler  # noqa: E402
-from langchain_core.language_models import BaseChatModel  # noqa: E402
 
 from app.config import PROJECT_ROOT, get_settings  # noqa: E402
 from app.graph import build_graph, run_query  # noqa: E402
 from app.judge import judge_faithfulness, judge_helpfulness  # noqa: E402
+from app.llm import get_chat_model  # noqa: E402
 from app.prompts import PROMPTS_DIR, read_local_router_prompt  # noqa: E402
 from app.router import classify, keyword_classify  # noqa: E402
 from scripts.improve_router import TESTSET, load_jsonl, save_result  # noqa: E402
 
-# USD per 1M tokens (input, output). Check the OpenAI pricing page before reporting.
+# USD per 1M tokens (input, output), from the OpenAI pricing page on 2026-12-18.
 PRICES = {
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-4.1-nano": (0.10, 0.40),
     "gpt-4o": (2.50, 10.00),
+    "gpt-5.4-nano": (0.20, 1.25),
+    "gpt-6-luna": (0.10, 0.50),
 }
+# OpenAI stops gpt-4o-mini on 2027-01-14 and names gpt-6-luna as its replacement.
+COMPARED_MODELS = "gpt-4o-mini,gpt-6-luna"
 RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 
 
-def make_model(name: str) -> BaseChatModel:
-    """Return a chat model by name (the fake model when running offline)."""
-    settings = get_settings()
-    if settings.llm_provider != "openai":
-        from app.fake_llm import FakeChatModel
-
-        return FakeChatModel()
-    from langchain_openai import ChatOpenAI
-
-    return ChatOpenAI(
-        model=name, temperature=0, api_key=settings.openai_api_key, stream_usage=True, timeout=30
-    )
+def price_of(model: str) -> tuple[float, float] | None:
+    """Return the price of a model; dated names like ``gpt-4o-mini-2024-07-18`` work too."""
+    key = next((k for k in sorted(PRICES, key=len, reverse=True) if model.startswith(k)), None)
+    return PRICES[key] if key else None
 
 
 def usage_cost(handler: UsageMetadataCallbackHandler) -> float:
     """Convert token usage recorded by a callback into USD."""
     total = 0.0
     for model, usage in handler.usage_metadata.items():
-        key = next((k for k in sorted(PRICES, key=len, reverse=True) if model.startswith(k)), None)
-        if key is None:
+        price = price_of(model)
+        if price is None:
             continue
-        price_in, price_out = PRICES[key]
+        price_in, price_out = price
         total += usage.get("input_tokens", 0) * price_in / 1e6
         total += usage.get("output_tokens", 0) * price_out / 1e6
     return total
@@ -109,7 +104,7 @@ def context_used(graph: Any, session_id: str) -> str:
 # --------------------------------------------------------------------------- E1
 def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Keyword router vs LLM router v1."""
-    llm, prompt = make_model(get_settings().model_name), read_local_router_prompt("v1")
+    llm, prompt = get_chat_model(), read_local_router_prompt("v1")
     out: dict[str, Any] = {}
     for name in ("keyword", "llm_v1"):
         correct, latencies, costs = [], [], []
@@ -141,7 +136,7 @@ def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Plain RAG vs Corrective RAG on the questions that expect the RAG route."""
     rag_rows = [r for r in rows if r["expected_route"] == "rag"]
-    model = make_model(get_settings().model_name)
+    model = get_chat_model()
     out: dict[str, Any] = {}
     for name, corrective in (("plain_rag", False), ("corrective_rag", True)):
         graph = build_graph(llm=model, corrective=corrective)
@@ -184,7 +179,7 @@ def experiment_e3(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Router v1 vs v2 on the same questions."""
     if not (PROMPTS_DIR / "router_v2.txt").exists():
         return {"skipped": "prompts/router_v2.txt does not exist; run improve_router.py improve"}
-    llm = make_model(get_settings().model_name)
+    llm = get_chat_model()
     predictions = {}
     for version in ("v1", "v2"):
         prompt = read_local_router_prompt(version)
@@ -203,10 +198,10 @@ def experiment_e3(rows: list[dict[str, Any]]) -> dict[str, Any]:
 # --------------------------------------------------------------------------- E4
 def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, Any]:
     """USD per query and answer quality per route and per model."""
-    judge_llm = make_model(get_settings().model_name)
+    judge_llm = get_chat_model()
     table: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for model_name in models:
-        graph = build_graph(llm=make_model(model_name))
+        graph = build_graph(llm=get_chat_model(model_name))
         for row in rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
@@ -276,7 +271,7 @@ def main() -> None:
     )
     parser.add_argument("--only", default="E1,E2,E3,E4", help="comma-separated experiments")
     parser.add_argument("--limit", type=int, default=0, help="use only the first N questions")
-    parser.add_argument("--models", default="gpt-4o-mini,gpt-4.1-nano", help="models for E4")
+    parser.add_argument("--models", default=COMPARED_MODELS, help="models for E4")
     args = parser.parse_args()
 
     rows = load_jsonl(TESTSET)
