@@ -34,19 +34,11 @@ from langchain_core.callbacks import UsageMetadataCallbackHandler  # noqa: E402
 from app.config import PROJECT_ROOT, get_settings  # noqa: E402
 from app.graph import build_graph, run_query  # noqa: E402
 from app.judge import judge_faithfulness, judge_helpfulness  # noqa: E402
-from app.llm import get_chat_model  # noqa: E402
+from app.llm import cost_usd, get_chat_model  # noqa: E402
 from app.prompts import PROMPTS_DIR, read_local_router_prompt  # noqa: E402
 from app.router import classify, keyword_classify  # noqa: E402
 from scripts.improve_router import TESTSET, load_jsonl, save_result  # noqa: E402
 
-# USD per 1M tokens (input, output), from the OpenAI pricing page on 2026-12-18.
-PRICES = {
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-4o": (2.50, 10.00),
-    "gpt-5.4-nano": (0.20, 1.25),
-    "gpt-6-luna": (0.10, 0.50),
-}
 # OpenAI stops gpt-4o-mini on 2027-01-14 and names gpt-6-luna as its replacement.
 COMPARED_MODELS = "gpt-4o-mini,gpt-6-luna"
 # Not one of the compared models: gpt-4o-mini judged its own answers, and gave 0 to the right
@@ -55,23 +47,9 @@ JUDGE_MODEL = "gpt-5.4-mini"
 RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 
 
-def price_of(model: str) -> tuple[float, float] | None:
-    """Return the price of a model; dated names like ``gpt-4o-mini-2024-07-18`` work too."""
-    key = next((k for k in sorted(PRICES, key=len, reverse=True) if model.startswith(k)), None)
-    return PRICES[key] if key else None
-
-
 def usage_cost(handler: UsageMetadataCallbackHandler) -> float:
-    """Convert token usage recorded by a callback into USD."""
-    total = 0.0
-    for model, usage in handler.usage_metadata.items():
-        price = price_of(model)
-        if price is None:
-            continue
-        price_in, price_out = price
-        total += usage.get("input_tokens", 0) * price_in / 1e6
-        total += usage.get("output_tokens", 0) * price_out / 1e6
-    return total
+    """Convert token usage recorded by a callback into USD (0 for a model without a price)."""
+    return sum(sum(cost_usd(m, u) or (0.0, 0.0)) for m, u in handler.usage_metadata.items())
 
 
 def _median(values: list[float]) -> float:

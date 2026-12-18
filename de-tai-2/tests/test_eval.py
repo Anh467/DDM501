@@ -11,7 +11,7 @@ import pytest
 from app.config import get_settings
 from app.fake_llm import FakeChatModel
 from app.graph import build_graph, run_query
-from app.llm import get_chat_model
+from app.llm import cost_usd, get_chat_model, price_of
 from app.prompts import read_local_router_prompt
 from scripts import improve_router, run_eval
 
@@ -49,9 +49,17 @@ def test_structured_answers_do_not_flood_the_terminal(openai_provider):
 
 def test_every_compared_model_has_a_price():
     for model in run_eval.COMPARED_MODELS.split(","):
-        assert run_eval.price_of(model) is not None, model
-    assert run_eval.price_of("gpt-4o-mini-2024-07-18") == run_eval.PRICES["gpt-4o-mini"]
-    assert run_eval.price_of("some-unknown-model") is None
+        assert price_of(model) is not None, model
+    assert price_of("gpt-4o-mini-2024-07-18") == price_of("gpt-4o-mini")
+    assert price_of("some-unknown-model") is None
+
+
+def test_the_repeated_part_of_a_prompt_costs_less():
+    usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000}
+    assert cost_usd("gpt-4o-mini", usage) == pytest.approx((0.15, 0.60))
+    cached = {**usage, "input_token_details": {"cache_read": 1_000_000}}
+    assert cost_usd("gpt-4o-mini", cached) == pytest.approx((0.075, 0.60))
+    assert cost_usd("some-unknown-model", usage) is None
 
 
 def test_cost_sample_covers_every_route():

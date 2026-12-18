@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app import observability, server
 from app.config import get_settings
@@ -28,8 +31,10 @@ class RecordingClient:
         self.traces.append(kwargs)
         return self
 
-    def get_langchain_handler(self, update_parent: bool = False) -> str:
-        return f"handler(update_parent={update_parent})"
+    def get_langchain_handler(self, update_parent: bool = False) -> Any:
+        return SimpleNamespace(
+            update_parent=update_parent, runs={}, on_llm_end=lambda *a, **k: None
+        )
 
     def flush(self) -> None:
         return None
@@ -94,10 +99,46 @@ def test_callback_creates_trace_with_metadata(recorder):
     handler = observability.get_callback(
         trace_id, "session-1", "u_abc", tags=["devmate"], metadata={"role": "manager"}
     )
-    assert handler == "handler(update_parent=True)"
+    assert handler.update_parent is True
     trace = recorder.traces[0]
     assert trace["id"] == trace_id and trace["session_id"] == "session-1"
     assert trace["user_id"] == "u_abc" and trace["tags"] == ["devmate"]
+
+
+def _model_call(model: str, cached: int = 0) -> LLMResult:
+    """What LangChain reports after one call with 1375 prompt tokens and 24 answer tokens."""
+    message = AIMessage(
+        "ok",
+        usage_metadata={
+            "input_tokens": 1375,
+            "output_tokens": 24,
+            "total_tokens": 1399,
+            "input_token_details": {"cache_read": cached},
+        },
+        response_metadata={"model_name": model},
+    )
+    return LLMResult(generations=[[ChatGeneration(message=message)]])
+
+
+def test_cached_prompt_tokens_are_not_free():
+    """Langfuse v2 drops them, so the dashboard showed a quarter less than OpenAI charges."""
+    usage = observability.langfuse_usage(_model_call("gpt-4o-mini-2024-07-18", cached=1280))
+    assert (usage["input"], usage["output"], usage["total"]) == (1375, 24, 1399)
+    assert usage["inputCost"] == pytest.approx((95 * 0.15 + 1280 * 0.075) / 1e6)
+    assert usage["totalCost"] == pytest.approx(usage["inputCost"] + 24 * 0.60 / 1e6)
+
+
+def test_a_model_without_a_price_is_left_to_langfuse():
+    assert observability.langfuse_usage(_model_call("some-new-model")) is None
+
+
+def test_the_exact_cost_goes_to_the_call_that_ended(recorder):
+    handler = observability.get_callback(observability.new_trace_id(), "s", "u")
+    sent: list[dict[str, Any]] = []
+    handler.runs["run-1"] = SimpleNamespace(update=lambda **kwargs: sent.append(kwargs))
+    handler.on_llm_end(_model_call("gpt-4o-mini"), run_id="run-1", parent_run_id=None)
+    handler.on_llm_end(_model_call("gpt-4o-mini"), run_id="unknown", parent_run_id=None)
+    assert len(sent) == 1 and sent[0]["usage"]["totalCost"] > 0
 
 
 def test_tracing_disabled_returns_no_callback():

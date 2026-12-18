@@ -6,7 +6,8 @@ Owner: Nhật Anh (N3, N4). Implements C11-C15, FR-07 to FR-10.
   (kept in ``gr.State`` by the UI) and returns a LangChain ``CallbackHandler`` bound to it, so
   every graph node appears as a nested span under that trace (C12, C15).
 * :func:`update_trace` adds ``route_taken`` and the other router fields once they are known (C13).
-* Token usage of ``gpt-4o-mini`` is priced by Langfuse's built-in model table (C14).
+* :func:`add_exact_cost` sends the cost of every model call (C14). Langfuse's own table does not
+  price the repeated part of a prompt and does not know new models.
 * Every public function swallows Langfuse errors: when Langfuse is down the chat keeps working
   (NFR-03). The SDK sends events from a background thread, so calls never block the request.
 """
@@ -21,6 +22,7 @@ from typing import Any
 import httpx
 
 from app.config import get_settings
+from app.llm import cost_usd
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,48 @@ def get_client() -> Any | None:
         return None
 
 
+def langfuse_usage(response: Any) -> dict[str, Any] | None:
+    """Tokens and exact cost of one model call, in the format of Langfuse v2.
+
+    Args:
+        response: The ``LLMResult`` LangChain passes to ``on_llm_end``.
+
+    Returns:
+        The usage, or None when the model reports no tokens or its price is unknown. Langfuse then
+        keeps its own numbers.
+    """
+    message = getattr(response.generations[-1][-1], "message", None)
+    usage = getattr(message, "usage_metadata", None)
+    cost = cost_usd(message.response_metadata.get("model_name", ""), usage) if usage else None
+    if cost is None:
+        return None
+    return {
+        "input": usage["input_tokens"],
+        "output": usage["output_tokens"],
+        "total": usage["total_tokens"],
+        "unit": "TOKENS",
+        "inputCost": cost[0],
+        "outputCost": cost[1],
+        "totalCost": sum(cost),
+    }
+
+
+def add_exact_cost(handler: Any) -> Any:
+    """Make a Langfuse callback send the exact cost after every model call."""
+    finish = handler.on_llm_end
+
+    def on_llm_end(response: Any, *, run_id: Any, **kwargs: Any) -> Any:
+        generation = handler.runs.get(run_id)  # the callback forgets the run when it is finished
+        result = finish(response, run_id=run_id, **kwargs)
+        usage = langfuse_usage(response)
+        if generation is not None and usage:
+            generation.update(usage=usage)
+        return result
+
+    handler.on_llm_end = on_llm_end
+    return handler
+
+
 def get_callback(
     trace_id: str,
     session_id: str,
@@ -111,7 +155,7 @@ def get_callback(
             tags=tags or [],
             metadata=metadata or {},
         )
-        return trace.get_langchain_handler(update_parent=True)
+        return add_exact_cost(trace.get_langchain_handler(update_parent=True))
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not create Langfuse handler: %s", exc)
         return None
