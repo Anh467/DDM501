@@ -153,6 +153,18 @@ def evaluate(
     }
 
 
+def dev_queries(testset: list[dict[str, Any]]) -> set[str]:
+    """Questions ``--mine-testset`` may learn from: the even half. The odd half stays unseen."""
+    return {row["query"] for index, row in enumerate(testset) if index % 2 == 0}
+
+
+def held_out_accuracy(predictions: list[dict[str, Any]], testset: list[dict[str, Any]]) -> float:
+    """Accuracy on the questions the model never saw while it was writing the new prompt."""
+    dev = dev_queries(testset)
+    unseen = [p["correct"] for p in predictions if p["query"] not in dev]
+    return round(sum(unseen) / max(1, len(unseen)), 4)
+
+
 def save_result(name: str, payload: dict[str, Any]) -> Path:
     """Write a result JSON into eval/results/."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -284,7 +296,7 @@ def cmd_improve(args: argparse.Namespace) -> None:
     if args.mine_testset:
         # Without real user feedback yet: learn from v1 errors on the dev half of the test set
         # (even indexes). The odd half stays unseen, so its accuracy is a fair check.
-        dev = {r["query"] for i, r in enumerate(testset) if i % 2 == 0}
+        dev = dev_queries(testset)
         failures += [p for p in baseline["predictions"] if not p["correct"] and p["query"] in dev]
     if not failures:
         raise SystemExit(
@@ -299,6 +311,11 @@ def cmd_improve(args: argparse.Namespace) -> None:
     _print_summary(result)
     on_failures = evaluate(failures, candidate)
     print(f"candidate fixes {on_failures['accuracy']:.2%} of the failure cases")
+    held_out = {
+        name: held_out_accuracy(run["predictions"], testset)
+        for name, run in (("base", baseline), ("candidate", result))
+    }
+    print(f"held-out half: base {held_out['base']:.2%}, candidate {held_out['candidate']:.2%}")
 
     v1_right = {p["query"] for p in baseline["predictions"] if p["correct"]}
     regressions = [
@@ -310,6 +327,8 @@ def cmd_improve(args: argparse.Namespace) -> None:
         "candidate": candidate.version,
         "accuracy_base": baseline["accuracy"],
         "accuracy_candidate": result["accuracy"],
+        "accuracy_held_out_base": held_out["base"],
+        "accuracy_held_out_candidate": held_out["candidate"],
         "accuracy_on_failures": on_failures["accuracy"],
         "regressions": regressions,
         "accepted": accepted,
@@ -319,14 +338,21 @@ def cmd_improve(args: argparse.Namespace) -> None:
         "candidate_predictions": result["predictions"],
     }
     print("saved", save_result(f"improve_{args.base}_to_{args.target}", report))
+    save_result(f"router_{baseline['prompt_version']}", baseline)  # shown in the Admin tab
     if not accepted:
         print(f"REJECTED: regressions={regressions}")
         return
     path = PROMPTS_DIR / f"router_{args.target}.txt"
     path.write_text(candidate.text + "\n", encoding="utf-8")
+    save_result(f"router_{result['prompt_version']}", result)
     print(f"ACCEPTED: saved {path.relative_to(PROJECT_ROOT)}")
     if args.push:
         cmd_push(argparse.Namespace(version=args.target, no_production=False))
+    else:
+        print(
+            f"{args.target} is not live yet. Publish it with: "
+            f"python scripts/improve_router.py push --version {args.target}"
+        )
 
 
 def main() -> None:

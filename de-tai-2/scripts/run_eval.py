@@ -22,7 +22,7 @@ import statistics
 import sys
 import time
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -84,6 +84,28 @@ def _mean(values: list[float]) -> float:
     return round(statistics.fmean(values), 4) if values else 0.0
 
 
+def mean_usd(costs: list[float]) -> float:
+    """Average cost in USD. A router call costs about 0.0001 USD, so keep eight decimals."""
+    return round(statistics.fmean(costs), 8) if costs else 0.0
+
+
+def sample_per_route(rows: list[dict[str, Any]], per_route: int) -> list[dict[str, Any]]:
+    """Return the first ``per_route`` questions of every route, so each route is measured."""
+    taken: Counter[str] = Counter()
+    sample = []
+    for row in rows:
+        if taken[row["expected_route"]] < per_route:
+            taken[row["expected_route"]] += 1
+            sample.append(row)
+    return sample
+
+
+def context_used(graph: Any, session_id: str) -> str:
+    """Return the retrieved text the last answer of a session was based on, for the judge."""
+    state = graph.get_state({"configurable": {"thread_id": session_id}}).values
+    return state.get("context") or "(no relevant context: the correct answer is a refusal)"
+
+
 # --------------------------------------------------------------------------- E1
 def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Keyword router vs LLM router v1."""
@@ -110,7 +132,7 @@ def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "accuracy": _mean([float(c) for c in correct]),
             "accuracy_by_type": {t: _mean([float(v) for v in vs]) for t, vs in by_type.items()},
             "median_latency_s": _median(latencies),
-            "avg_cost_usd": _mean(costs),
+            "avg_cost_usd": mean_usd(costs),
         }
     return out
 
@@ -127,8 +149,9 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
         for row in rag_rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
+            session = str(uuid.uuid4())
             result = run_query(
-                row["query"], str(uuid.uuid4()), role="manager", callbacks=[handler], graph=graph
+                row["query"], session, role="manager", callbacks=[handler], graph=graph
             )
             latencies.append(time.perf_counter() - start)
             costs.append(usage_cost(handler))
@@ -141,7 +164,7 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 false_refusals.append(float(refused))
             score = judge_faithfulness(
-                row["query"], _context_of(result), result["response"], llm=model
+                row["query"], context_used(graph, session), result["response"], llm=model
             )
             faith.append(score.score)
         out[name] = {
@@ -151,21 +174,9 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "false_refusal_rate_existing": _mean(false_refusals),
             "avg_retries": _mean([float(r) for r in retries]),
             "median_latency_s": _median(latencies),
-            "avg_cost_usd": _mean(costs),
+            "avg_cost_usd": mean_usd(costs),
         }
     return out
-
-
-def _context_of(result: dict[str, Any]) -> str:
-    """Rebuild the context the answer was based on from its cited sections."""
-    from app import database
-
-    if not result["sources"]:
-        return "(no relevant context: the correct answer is a refusal)"
-    chunks = database.build_chunks(get_settings().data_path.read_text(encoding="utf-8"))
-    return database.format_docs(
-        [c for c in chunks if c.metadata["section_id"] in result["sources"]]
-    )
 
 
 # --------------------------------------------------------------------------- E3
@@ -199,13 +210,14 @@ def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, An
         for row in rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
+            session = str(uuid.uuid4())
             result = run_query(
-                row["query"], str(uuid.uuid4()), role="manager", callbacks=[handler], graph=graph
+                row["query"], session, role="manager", callbacks=[handler], graph=graph
             )
             latency = time.perf_counter() - start
             if result["route"] == "rag":
                 quality = judge_faithfulness(
-                    row["query"], _context_of(result), result["response"], llm=judge_llm
+                    row["query"], context_used(graph, session), result["response"], llm=judge_llm
                 ).score
             else:
                 quality = judge_helpfulness(row["query"], result["response"], llm=judge_llm).score
@@ -216,7 +228,7 @@ def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, An
     return {
         key: {
             "n": len(v["cost"]),
-            "avg_cost_usd": _mean(v["cost"]),
+            "avg_cost_usd": mean_usd(v["cost"]),
             "avg_quality": _mean(v["quality"]),
             "median_latency_s": _median(v["latency"]),
         }
@@ -277,7 +289,9 @@ def main() -> None:
         "E1": lambda: experiment_e1(rows),
         "E2": lambda: experiment_e2(rows),
         "E3": lambda: experiment_e3(rows),
-        "E4": lambda: experiment_e4(rows[:30], [m.strip() for m in args.models.split(",")]),
+        "E4": lambda: experiment_e4(
+            sample_per_route(rows, 10), [m.strip() for m in args.models.split(",")]
+        ),
     }
     for name, runner in runners.items():
         if name in wanted:
