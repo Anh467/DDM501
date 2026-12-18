@@ -7,12 +7,20 @@ cost in USD is computed automatically, C14). ``LLM_PROVIDER=fake`` uses the offl
 
 from __future__ import annotations
 
+import warnings
+
 from langchain_core.language_models import BaseChatModel
 
 from app.config import get_settings
 
 # These models refuse every temperature but their own default, so none is sent to them.
 _DEFAULT_TEMPERATURE_ONLY = ("gpt-6",)
+# The OpenAI SDK warns on every structured answer although the value is right. With one router, up
+# to eight grader and one judge call per question, that buries the warnings that matter.
+_PARSED_FIELD_WARNING = (
+    r"Pydantic serializer warnings:\s+PydanticSerializationUnexpectedValue\(Expected `none`"
+    r".*field_name='parsed'"
+)
 
 
 def get_chat_model(name: str = "") -> BaseChatModel:
@@ -28,6 +36,7 @@ def get_chat_model(name: str = "") -> BaseChatModel:
     if settings.llm_provider == "openai":
         from langchain_openai import ChatOpenAI
 
+        warnings.filterwarnings("ignore", message=_PARSED_FIELD_WARNING, category=UserWarning)
         model = name or settings.model_name
         fixed = model.startswith(_DEFAULT_TEMPERATURE_ONLY)
         return ChatOpenAI(

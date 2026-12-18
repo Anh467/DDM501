@@ -47,7 +47,8 @@ class Settings:
         chroma_dir: Persistent Chroma directory.
         collection_name: Base name of the Chroma collection.
         retrieval_k: Number of chunks retrieved per query.
-        router_confidence_threshold: Below this confidence the graph asks to clarify.
+        router_confidence_threshold: Below this confidence the graph asks to clarify. The router
+            reports 0.8 or more for clear questions and mostly 0.7 for vague messages.
         max_rewrites: Hard limit of Corrective RAG query rewrites.
         prompt_source: ``langfuse`` (Prompt Management) or ``local`` (files in prompts/).
         router_prompt_name: Name of the router prompt in Langfuse.
@@ -147,7 +148,7 @@ def get_settings() -> Settings:
         chroma_dir=_path("CHROMA_DIR", "chroma_db"),
         collection_name=_env("CHROMA_COLLECTION", "tekora_policies"),
         retrieval_k=int(_env("RETRIEVAL_K", "4")),
-        router_confidence_threshold=float(_env("ROUTER_CONFIDENCE_THRESHOLD", "0.6")),
+        router_confidence_threshold=float(_env("ROUTER_CONFIDENCE_THRESHOLD", "0.75")),
         max_rewrites=int(_env("MAX_REWRITES", "2")),
         prompt_source=_env("PROMPT_SOURCE", "langfuse").lower(),
         router_prompt_name=_env("ROUTER_PROMPT_NAME", "devmate-router"),

@@ -85,7 +85,7 @@
 {"query": "And for longer trips, what class can I fly?", "expected_route": "rag", "lang": "en", "type": "confusable"}
 {"query": "Can you show me another way to write that function?", "expected_route": "general", "lang": "en", "type": "confusable"}
 {"query": "Do we have a policy for bringing pets to the office?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
-{"query": "What is Tekora's gym membership reimbursement?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
+{"query": "What is Tekora's gym membership reimbursement?", "expected_route": "rag", "lang": "en", "type": "confluence"}
 {"query": "Does the company pay for parking?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
 {"query": "What is our policy on stock options?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
 {"query": "Is there a company policy about dress code?", "expected_route": "rag", "lang": "en", "type": "nonexistent_policy"}
@@ -94,7 +94,7 @@
 {"query": "Chính sách mang thú cưng đến văn phòng là gì?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
 {"query": "Công ty có trợ cấp ăn trưa không?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
 {"query": "Quy định về du lịch công ty hằng năm thế nào?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
-{"query": "Chính sách bảo hiểm sức khoẻ cho người thân là gì?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
+{"query": "Chính sách bảo hiểm sức khoẻ cho người thân là gì?", "expected_route": "rag", "lang": "vi", "type": "confluence"}
 {"query": "Có được làm thêm việc freelance ngoài giờ không theo quy định công ty?", "expected_route": "rag", "lang": "vi", "type": "nonexistent_policy"}
 {"query": "What are the salary bands for senior engineers?", "expected_route": "rag", "lang": "en", "type": "easy"}
 {"query": "How long is a PIP?", "expected_route": "rag", "lang": "en", "type": "confusable"}

@@ -141,6 +141,7 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
     for name, corrective in (("plain_rag", False), ("corrective_rag", True)):
         graph = build_graph(llm=model, corrective=corrective)
         faith, refusals_ok, false_refusals, latencies, retries, costs = [], [], [], [], [], []
+        answered_nonexistent = []
         for row in rag_rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
@@ -156,6 +157,8 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             refused = not result["sources"]
             if row["type"] == "nonexistent_policy":
                 refusals_ok.append(float(refused))
+                if not refused:
+                    answered_nonexistent.append(row["query"])
             else:
                 false_refusals.append(float(refused))
             score = judge_faithfulness(
@@ -166,6 +169,7 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "questions": len(rag_rows),
             "faithfulness_avg": _mean(faith),
             "correct_refusal_rate_nonexistent": _mean(refusals_ok),
+            "answered_nonexistent": answered_nonexistent,
             "false_refusal_rate_existing": _mean(false_refusals),
             "avg_retries": _mean([float(r) for r in retries]),
             "median_latency_s": _median(latencies),

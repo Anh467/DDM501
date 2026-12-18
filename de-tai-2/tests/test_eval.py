@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+import warnings
 from collections import Counter
 
 import pytest
@@ -29,6 +30,21 @@ def openai_provider(monkeypatch):
 def test_temperature_is_only_sent_to_models_that_accept_it(openai_provider):
     assert get_chat_model("gpt-4o-mini").temperature == 0
     assert get_chat_model("gpt-6-luna").temperature is None
+
+
+def test_structured_answers_do_not_flood_the_terminal(openai_provider):
+    """The SDK warns on every router, grader and judge call although the answer is fine."""
+    noise = (
+        "Pydantic serializer warnings:\n  PydanticSerializationUnexpectedValue(Expected `none` - "
+        "serialized value may not be as expected [field_name='parsed', input_value=RouteDecision("
+    )
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        get_chat_model("gpt-4o-mini")
+        warnings.warn(noise, UserWarning, stacklevel=1)
+        warnings.warn("a real problem", UserWarning, stacklevel=1)
+    messages = [str(w.message) for w in seen]
+    assert noise not in messages and "a real problem" in messages
 
 
 def test_every_compared_model_has_a_price():
@@ -93,6 +109,13 @@ def test_labelled_failures_keep_the_route_that_was_taken(tmp_path, monkeypatch):
     assert [(c["query"], c["predicted"], c["expected_route"]) for c in cases] == [
         ("How do I roll back?", "general", "rag")
     ]
+
+
+def test_policies_marked_as_missing_are_really_missing():
+    """Both topics are in the Benefits FAQ, so a right answer was counted as a made-up one."""
+    rows = improve_router.load_jsonl(improve_router.TESTSET)
+    missing = " ".join(r["query"].lower() for r in rows if r["type"] == "nonexistent_policy")
+    assert "gym" not in missing and "bảo hiểm" not in missing
 
 
 # --------------------------------------------------------------------- improve

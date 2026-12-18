@@ -259,6 +259,16 @@ def test_llm_lodging_policy_routes_to_rag(real_llm):
 
 
 @pytest.mark.llm
+def test_llm_asks_back_on_a_vague_message_but_not_on_a_follow_up(real_llm):
+    graph = build_graph(llm=real_llm)
+    vague = run_query("it doesn't work", _session(), graph=graph)
+    assert vague["needs_clarification"], vague["confidence"]
+    session = _session()
+    run_query("What is the hotel limit for business trips?", session, graph=graph)
+    assert not run_query("And in Tokyo?", session, graph=graph)["needs_clarification"]
+
+
+@pytest.mark.llm
 def test_llm_router_accuracy_on_sample(real_llm):
     rows = [json.loads(line) for line in TESTSET.read_text(encoding="utf-8").splitlines() if line]
     sample = rows[::5]  # 20 questions, both languages and all types
