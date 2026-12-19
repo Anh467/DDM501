@@ -173,9 +173,9 @@ Questions sent to the right agent, `gpt-4o-mini`, 18 December 2026:
 | 98 new questions (`router_fresh.jsonl`) | 53.1% | 76.5% | 86.7% |
 | … of these, 44 never name the company | 34.1% | 47.7% | 75.0% |
 
-- **What v1 got wrong.** It sent "How do I tag a release?" to the General Agent, which answered with
-  general advice instead of our rules. The 127 test questions hardly contain this kind, so v1 looked
-  almost perfect on them.
+- **What v1 got wrong.** It sent "How do I undo a deployment?" to the General Agent, which cannot
+  read our rollback rules. The 127 test questions hardly contain this kind, so v1 looked almost
+  perfect on them.
 - **What v2 learnt.** 14 disliked questions from a trial of 48. Of five drafts, two were rejected.
   Asked the same 48 questions again, v2 got 45 likes instead of 33. We asked and rated them
   ourselves; they are not real users.
