@@ -20,8 +20,12 @@ answers with a new request on the same thread whose ``forwardedProps.resume`` is
 
 Admin endpoints (called by the Gradio Admin tab, which checks the role): ``GET /admin/sources``,
 ``POST /admin/upload`` (PDF / Word / text, ``access`` = all | manager) and ``POST /admin/sync``
-(Jira + Confluence). Like ``/agent``, the backend trusts the front end and must only listen on
-localhost or a private network.
+(Jira + Confluence).
+
+Who may do what: the chat server proves itself with ``Authorization: Bearer <AGENT_TOKEN>``. Only
+then are ``role`` and ``userId`` believed and ``/admin/*`` open. A request without a token is
+answered with employee rights; a wrong token gets 401. Personal data is masked and injection
+attempts are refused here as well, whoever the caller is.
 
 Why not ``ag_ui_langgraph.LangGraphAgent``: its config is fixed when the agent is created, so
 it cannot attach a per-request Langfuse callback (trace_id, user_id), it reports nodes as
@@ -35,14 +39,19 @@ Run: ``python -m app.server`` or ``uvicorn app.server:app --port 8000``.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import re
+import tempfile
 import threading
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from ag_ui.core import (
     RunAgentInput,
@@ -58,10 +67,10 @@ from ag_ui.core import (
     ToolCallStartEvent,
 )
 from ag_ui.encoder import EventEncoder
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 
-from app import database
+from app import database, guardrails
 from app.atlassian import AtlassianError
 from app.config import get_settings
 from app.graph import (
@@ -72,7 +81,12 @@ from app.graph import (
     get_graph,
     turn_result,
 )
-from app.loaders import SUPPORTED_SUFFIXES, UnsupportedDocumentError, safe_filename
+from app.loaders import (
+    SUPPORTED_SUFFIXES,
+    UnsupportedDocumentError,
+    read_document,
+    safe_filename,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +153,41 @@ async def periodic_sync(minutes: int) -> None:
 
 
 app = FastAPI(title="DevMate Agent API", version="1.0.0", lifespan=lifespan)
+
+
+def caller_is_trusted(request: Request) -> bool:
+    """Whether the request carries the token shared with the chat server (``AGENT_TOKEN``).
+
+    Returns:
+        False when no token was sent: the caller then has employee rights only.
+
+    Raises:
+        HTTPException: 401 when a token was sent but it is not the right one.
+    """
+    header = request.headers.get("authorization", "")
+    if not header:
+        return False
+    token = get_settings().agent_token
+    if token and hmac.compare_digest(header.encode(), f"Bearer {token}".encode()):
+        return True
+    raise HTTPException(status_code=401, detail="invalid token")
+
+
+def require_trusted_caller(request: Request) -> None:
+    """Dependency of the ``/admin/*`` endpoints: only the chat server may call them."""
+    if not caller_is_trusted(request):
+        raise HTTPException(status_code=401, detail="missing token")
+
+
+_resume_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def resume_lock(session_id: str) -> asyncio.Lock:
+    """One lock per session, so two clicks on Confirm cannot run the same plan twice."""
+    lock = _resume_locks.get(session_id)
+    if lock is None:
+        lock = _resume_locks[session_id] = asyncio.Lock()
+    return lock
 
 
 def _snake(name: str) -> str:
@@ -210,8 +259,23 @@ def build_callbacks(props: dict[str, Any], tags: list[str]) -> list[Any]:
     return [handler] if handler is not None else []
 
 
-def finalize_trace(props: dict[str, Any], result: dict[str, Any]) -> None:
+def log_blocked(props: dict[str, Any], query: str, reason: str) -> None:
+    """Trace an input refused by the guardrails, when tracing is available."""
+    module = _observability()
+    if module is not None:
+        module.log_blocked_input(
+            props["trace_id"], props["session_id"], props["user_id"], query, reason
+        )
+
+
+def finalize_trace(
+    props: dict[str, Any], result: dict[str, Any], query: str = "", seconds: float | None = None
+) -> None:
     """Write ``route_taken`` & co. on the trace once the route is known (C13, FR-12, FR-15).
+
+    ``query`` is written as the trace input: the resumed half of an approval would otherwise
+    replace the question by ``{"resume": ...}``. ``seconds`` is the processing time of this run;
+    the two halves of an approval are stored apart, so the wait for the user is never counted.
 
     Uses ``observability.update_trace(trace_id, metadata, tags)`` when Nhật Anh's module
     provides it; otherwise the same values are still available in ``RUN_FINISHED``.
@@ -236,6 +300,9 @@ def finalize_trace(props: dict[str, Any], result: dict[str, Any]) -> None:
         metadata["action_status"] = "awaiting_approval" if pending else action.get("status")
         if action.get("key"):
             metadata["jira_key"] = action["key"]
+    if seconds is not None:
+        key = "run_seconds" if props.get("resume") is None else "resume_seconds"
+        metadata[key] = round(seconds, 2)
     tags = [
         "devmate",
         f"role:{props['role']}",
@@ -243,7 +310,7 @@ def finalize_trace(props: dict[str, Any], result: dict[str, Any]) -> None:
         f"router_prompt:{result['prompt_version']}",
     ]
     try:
-        module.update_trace(props["trace_id"], metadata=metadata, tags=tags)
+        module.update_trace(props["trace_id"], metadata=metadata, tags=tags, query=query)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not update trace metadata: %s", exc)
 
@@ -300,25 +367,38 @@ def _chunk_text(chunk: Any) -> str:
     return "".join(p.get("text", "") for p in content if isinstance(p, dict))
 
 
-async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> AsyncIterator[Any]:
+async def stream_run(
+    run_input: RunAgentInput, graph: Any | None = None, trusted: bool = False
+) -> AsyncIterator[Any]:
     """Run the graph for one request and yield AG-UI events.
 
     Args:
         run_input: AG-UI request.
         graph: Compiled graph (tests); defaults to the shared one.
+        trusted: Believe the role and user of the request (see :func:`caller_is_trusted`).
 
     Yields:
-        AG-UI event models, in protocol order.
+        AG-UI event models, in protocol order. The text is streamed as the model writes it; the
+        authoritative answer is ``result.response`` of ``RUN_FINISHED``.
     """
     app_graph = graph or get_graph()
     props = request_props(run_input)
+    if not trusted:
+        props.update(role=database.normalize_role(None), user_id="anonymous")
     thread_id, run_id = run_input.thread_id, run_input.run_id
     yield RunStartedEvent(thread_id=thread_id, run_id=run_id)
 
-    query = last_user_text(run_input)
+    query = guardrails.mask_pii(last_user_text(run_input))
     resume = props["resume"]
     if not query and resume is None:
         yield RunErrorEvent(message="Câu hỏi trống / empty message.", code="EMPTY_MESSAGE")
+        return
+    if injection := guardrails.find_injection(query):
+        log_blocked(props, query, injection)
+        yield RunErrorEvent(
+            message=f"Yêu cầu bị chặn / blocked by guardrail: “{injection}”.",
+            code="BLOCKED_INPUT",
+        )
         return
 
     tags = ["devmate", f"role:{props['role']}"]
@@ -341,6 +421,11 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
         started = True
         return TextMessageStartEvent(message_id=message_id, role="assistant")
 
+    # a second confirmation waits here, then finds nothing left to confirm
+    lock = resume_lock(props["session_id"]) if resume is not None else None
+    if lock is not None:
+        await lock.acquire()
+    started_at = time.perf_counter()
     try:
         if resume is not None:
             snapshot = await app_graph.aget_state(config)
@@ -410,7 +495,7 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
             yield TextMessageContentEvent(message_id=message_id, delta=result["response"])
         if started:
             yield TextMessageEndEvent(message_id=message_id)
-        finalize_trace(props, result)
+        finalize_trace(props, result, query, seconds=time.perf_counter() - started_at)
         action = result.get("action") or {}
         if action.get("status") == "done" and action.get("tool") in WRITE_TOOLS:
             # index the created / changed / deleted ticket now, not at the next periodic sync
@@ -421,6 +506,9 @@ async def stream_run(run_input: RunAgentInput, graph: Any | None = None) -> Asyn
     except Exception as exc:  # noqa: BLE001 - report every failure as RUN_ERROR (FR-06)
         logger.exception("Run %s failed", run_id)
         yield RunErrorEvent(message=friendly_error(exc), code=type(exc).__name__)
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 def friendly_error(exc: Exception) -> str:
@@ -439,15 +527,16 @@ def friendly_error(exc: Exception) -> str:
 async def agent_endpoint(run_input: RunAgentInput, request: Request) -> StreamingResponse:
     """AG-UI endpoint: stream the events of one chat turn as Server-Sent Events."""
     encoder = EventEncoder(accept=request.headers.get("accept"))
+    trusted = caller_is_trusted(request)
 
     async def body() -> AsyncIterator[str]:
-        async for event in stream_run(run_input):
+        async for event in stream_run(run_input, trusted=trusted):
             yield encoder.encode(event)
 
     return StreamingResponse(body(), media_type=encoder.get_content_type())
 
 
-@app.get("/admin/sources")
+@app.get("/admin/sources", dependencies=[Depends(require_trusted_caller)])
 def admin_sources() -> dict[str, Any]:
     """Chunks per source in the knowledge base and the Jira/Confluence mode."""
     settings = get_settings()
@@ -461,7 +550,7 @@ def admin_sources() -> dict[str, Any]:
     }
 
 
-@app.post("/admin/sync")
+@app.post("/admin/sync", dependencies=[Depends(require_trusted_caller)])
 async def admin_sync() -> dict[str, Any]:
     """Sync Jira issues and Confluence pages into the knowledge base now."""
     try:
@@ -470,7 +559,7 @@ async def admin_sync() -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@app.post("/admin/upload")
+@app.post("/admin/upload", dependencies=[Depends(require_trusted_caller)])
 async def admin_upload(
     files: list[UploadFile] = File(...),  # noqa: B008 - FastAPI dependency declaration
     access: str = Form("all"),
@@ -478,7 +567,8 @@ async def admin_upload(
     """Save PDF / Word / text files into ``DOCS_DIR`` and index them.
 
     ``access=manager`` stores the files under ``manager/`` so only managers and admins can
-    retrieve them. Each file is reported separately; one bad file does not stop the others.
+    retrieve them. Each file is reported separately; one bad file does not stop the others. A
+    file is read before it is stored, so an unreadable one never replaces a good one.
     """
     if access not in (database.ACCESS_ALL, database.ACCESS_MANAGER):
         raise HTTPException(status_code=400, detail="access must be 'all' or 'manager'")
@@ -494,14 +584,17 @@ async def admin_upload(
         if len(data) > MAX_UPLOAD_BYTES:
             report.append({"file": name, "ok": False, "error": "file larger than 20 MB"})
             continue
-        path = folder / name
-        path.write_bytes(data)
         try:
-            result = await asyncio.to_thread(database.ingest_file, path)
+            with tempfile.TemporaryDirectory() as draft_folder:
+                draft = Path(draft_folder) / name
+                draft.write_bytes(data)
+                await asyncio.to_thread(read_document, draft)
         except UnsupportedDocumentError as exc:
-            path.unlink(missing_ok=True)
             report.append({"file": name, "ok": False, "error": str(exc)})
             continue
+        path = folder / name
+        path.write_bytes(data)
+        result = await asyncio.to_thread(database.ingest_file, path)
         report.append({"file": name, "ok": True, **result})
     return {"files": report}
 
@@ -524,6 +617,8 @@ def main() -> None:
     import uvicorn
 
     settings = get_settings()
+    if not settings.agent_token:
+        logger.warning("AGENT_TOKEN is not set: every caller is treated as an employee.")
     uvicorn.run("app.server:app", host=settings.server_host, port=settings.server_port)
 
 

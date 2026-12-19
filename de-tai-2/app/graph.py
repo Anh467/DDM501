@@ -43,7 +43,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from app import database
-from app.atlassian import AtlassianError, get_atlassian, pick_transition, status_category
+from app.atlassian import AtlassianError, get_atlassian, list_filter, pick_transition
 from app.config import get_settings
 from app.llm import get_chat_model
 from app.prompts import (
@@ -53,6 +53,7 @@ from app.prompts import (
     CONTEXTUALIZE_SYSTEM_PROMPT,
     GENERAL_SYSTEM_PROMPT,
     GRADER_SYSTEM_PROMPT,
+    LANGUAGE_NAMES,
     NO_INFO_MESSAGES,
     RAG_SYSTEM_PROMPT,
     REWRITE_SYSTEM_PROMPT,
@@ -276,7 +277,7 @@ def prepare_action(
                 return {**plan, **user}
             resolved["assignee_id"] = user[0] or "unassigned"
         if plan.get("status"):
-            resolved["status_category"] = status_category(plan["status"])
+            resolved["status_category"] = list_filter(plan["status"])
         return {**plan, "resolved": resolved}
     if tool not in ("update_ticket", "delete_ticket"):
         return plan
@@ -543,7 +544,11 @@ def build_graph(
             text = NO_INFO_MESSAGES[lang]
             return {"response": text, "sources": [], "messages": [AIMessage(content=text)]}
         messages = [
-            SystemMessage(content=RAG_SYSTEM_PROMPT.format(context=_format_context(docs))),
+            SystemMessage(
+                content=RAG_SYSTEM_PROMPT.format(
+                    context=_format_context(docs), language=LANGUAGE_NAMES[lang]
+                )
+            ),
             HumanMessage(content=_question(state)),
         ]
         answer = model.invoke(messages, config)
@@ -551,9 +556,9 @@ def build_graph(
         available = [d["section_id"] for d in docs]
         text = _drop_unknown_citations(text, set(available))
         cited = [s for s in dict.fromkeys(_CITATION_RE.findall(text)) if s in available]
-        sources = cited or list(dict.fromkeys(available))
-        text += _sources_footer(sources, docs, lang)
-        return {"response": text, "sources": sources, "messages": [AIMessage(content=text)]}
+        if cited:  # no citation means no claim to support, usually "no information"
+            text += _sources_footer(cited, docs, lang)
+        return {"response": text, "sources": cited, "messages": [AIMessage(content=text)]}
 
     def plan_action(state: GraphState, config: RunnableConfig) -> dict[str, Any]:
         """Turn the request into a Jira action plan, then check it against Jira (Action Agent).
@@ -563,14 +568,18 @@ def build_graph(
         """
         planner = model.with_structured_output(ActionPlan)
         history = state.get("messages", [])[:-1]
+        lang = detect_language(state["query"])
         messages = [
-            SystemMessage(content=ACTION_SYSTEM_PROMPT.format(project=settings.jira_project_key)),
+            SystemMessage(
+                content=ACTION_SYSTEM_PROMPT.format(
+                    project=settings.jira_project_key, language=LANGUAGE_NAMES[lang]
+                )
+            ),
             SystemMessage(content="Recent conversation:\n" + recent_conversation(history)),
             HumanMessage(content=state["query"]),
         ]
         plan = planner.invoke(messages, {**config, "run_name": "action_plan"})
         data = dict(plan if isinstance(plan, dict) else plan.model_dump())
-        lang = detect_language(state["query"])
         client = atlassian or get_atlassian()
         try:
             data = prepare_action(client, data, state["query"], history, state.get("role", ""))
@@ -625,7 +634,7 @@ def build_graph(
             action, text = _list_tickets(client, plan, lang)
         elif tool == "estimate_effort":
             text = ACTION_MESSAGES["estimate"][lang].format(
-                summary=plan.get("summary", ""),
+                summary=plan.get("summary") or state["query"],
                 days=round(float(plan.get("estimate_days") or 1), 1),
                 points=plan.get("story_points") or 1,
                 rationale=plan.get("rationale", ""),

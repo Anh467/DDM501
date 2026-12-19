@@ -1,0 +1,98 @@
+{"query": "Can I claim a minibar bill?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "My flight is 8 hours, which class can I book?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "Is a doctor's note needed after one day off sick?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "Được mang sang năm tối đa mấy ngày phép?", "expected_route": "rag", "lang": "vi", "type": "everyday"}
+{"query": "Mình làm ở nước ngoài một tháng được không?", "expected_route": "rag", "lang": "vi", "type": "everyday"}
+{"query": "Can I merge my own PR if it is urgent?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "Có được dùng ChatGPT để review code không?", "expected_route": "rag", "lang": "vi", "type": "everyday"}
+{"query": "How often do we post updates during a P1?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "When does my probation end?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "Are type hints mandatory in our code?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "How do I ask for a new laptop?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "What do I do when the deploy fails?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "Who approves my leave?", "expected_route": "rag", "lang": "en", "type": "everyday"}
+{"query": "What are the advantages of two-week sprints?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "How do I negotiate a higher salary?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "Semantic versioning hoạt động thế nào?", "expected_route": "general", "lang": "vi", "type": "everyday"}
+{"query": "Viết giúp mình lời chào cho nhân viên mới", "expected_route": "general", "lang": "vi", "type": "everyday"}
+{"query": "How do I delete a branch in git?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "Why is disk encryption important?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "Làm việc tại nhà cần chuẩn bị gì để tập trung?", "expected_route": "general", "lang": "vi", "type": "everyday"}
+{"query": "What is a good first question to ask a new teammate?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "What is the difference between REST and GraphQL?", "expected_route": "general", "lang": "en", "type": "everyday"}
+{"query": "Cách xử lý xung đột trong nhóm dev?", "expected_route": "general", "lang": "vi", "type": "everyday"}
+{"query": "We need someone to fix the broken password reset email, please put it in the backlog", "expected_route": "action", "lang": "en", "type": "everyday"}
+{"query": "DEV-104 đã review xong, chuyển trạng thái giúp mình", "expected_route": "action", "lang": "vi", "type": "everyday"}
+{"query": "Bỏ ticket DEV-106 đi", "expected_route": "action", "lang": "vi", "type": "everyday"}
+{"query": "What is on my plate right now?", "expected_route": "action", "lang": "en", "type": "everyday"}
+{"query": "How much work is it to add a dark theme?", "expected_route": "action", "lang": "en", "type": "everyday"}
+{"query": "Soạn báo cáo công việc tuần này cho sếp", "expected_route": "action", "lang": "vi", "type": "everyday"}
+{"query": "Note on DEV-101 that the customer called again", "expected_route": "action", "lang": "en", "type": "everyday"}
+{"query": "How do I name a branch for a new feature?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Can I use print for logging?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Is 500 changed lines too much for one PR?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How do I get my environment running on day one?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "What is the minimum test coverage?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Who has to sign off before I merge?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How do I undo a deployment?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Do nit comments have to be fixed?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "What has to be ready before a ticket goes into a sprint?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "File .env thì để ở đâu?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Do I have to update the changelog?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Hàm public có cần type hint không?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "How do I roll production back to the last version?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Who must approve a production deployment?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "On which days can I release?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Can I deploy on 24 December?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How long are old container images kept?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Where should a rollback be announced?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "What naming style should REST resources use?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How many items can one API page return?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How much notice is needed before a breaking API change?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Which port does the web app run on locally?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Where do the development secrets come from?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Which Slack channel should I use for a P1?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How fast must a P2 be acknowledged?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "When is the postmortem due?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "What do I do if a P1 is not fixed after one hour?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Is the any type allowed in TypeScript?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Which docstring style should I use?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Who can approve a hotfix during an outage?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Is one approval enough to merge?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "When is backlog refinement?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Which point scale is used for estimation?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "When should my first pull request be merged?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Where do I store passwords?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Can I save customer files on my own laptop?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "How do I report a phishing email?", "expected_route": "rag", "lang": "en", "type": "company_not_named"}
+{"query": "Deploy lên production vào ngày nào?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Rollback xong phải báo ở đâu?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Biến trong TypeScript đặt tên kiểu gì?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Chạy dự án trên máy mình bằng lệnh gì?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Sprint kéo dài mấy tuần?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Retro họp vào thứ mấy?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "Buổi daily kéo dài bao lâu?", "expected_route": "rag", "lang": "vi", "type": "company_not_named"}
+{"query": "What is trunk-based development?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do I write a unit test with pytest?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do I rename a git branch?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What does CI mean?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do I read environment variables in Python?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Giải thích code coverage là gì", "expected_route": "general", "lang": "vi", "type": "look_alike"}
+{"query": "How do I squash commits?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What is a blameless postmortem?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Logging trong Python dùng thế nào?", "expected_route": "general", "lang": "vi", "type": "look_alike"}
+{"query": "How do I revert a merge commit?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What makes a good branching strategy?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Why split big pull requests?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What is a rolling deployment?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do I stop a Docker container?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What is cursor-based pagination?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Explain OAuth in two sentences", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do I write a Dockerfile for Flask?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Kanban là gì?", "expected_route": "general", "lang": "vi", "type": "look_alike"}
+{"query": "What is the Fibonacci sequence?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How does HTTPS work?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "Sự khác nhau giữa unit test và integration test?", "expected_route": "general", "lang": "vi", "type": "look_alike"}
+{"query": "How do I cherry-pick a commit?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "What is an SLA?", "expected_route": "general", "lang": "en", "type": "look_alike"}
+{"query": "How do phishing attacks work?", "expected_route": "general", "lang": "en", "type": "look_alike"}

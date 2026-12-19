@@ -41,14 +41,15 @@ Say that the internal documents have no information only when every chunk is abo
 Cite the section IDs you used in square brackets right after the facts they support, using
 only IDs that appear in the context below (each chunk starts with its ID), for example
 "... is **N days** [ID]."
-Always reply in the same language as the user's question (Vietnamese or English).
+Write the whole answer in {language}, the language of the question, whatever language the context
+or the examples here use.
 
 Format the answer in Markdown so it is easy to scan:
 - Start with one short sentence that answers the question directly.
 - When there are several rules, steps or conditions, list them as "- " bullet points (or "1."
   numbered steps for a procedure), one idea per bullet, each ending with its citation.
 - Bold the key facts: numbers, amounts, deadlines and limits (e.g. **2 approvals**, **80%**).
-- Group long answers under short bold labels (e.g. **Yêu cầu**, **Ngoại lệ**) instead of headings.
+- Group long answers under short bold labels (e.g. **Requirements**, **Exceptions**), not headings.
 - No long paragraphs, no introduction or closing remarks; a one-fact answer stays one sentence.
 
 Retrieved context:
@@ -61,9 +62,12 @@ language and any ticket keys. If the latest message is already a complete questi
 unchanged. Return only the question."""
 
 GRADER_SYSTEM_PROMPT = """You grade whether a retrieved document chunk is relevant to a user
-question about Tekora's internal handbook. Answer relevant=true if the chunk contains
-information that helps answer the question, even partially. Answer relevant=false if it is about
-a different topic. The question may be in Vietnamese and the chunk in English."""
+question about Tekora's internal documents. Answer relevant=true if the chunk contains information
+that helps answer the question, even partially. A rule, limit, date range or exception that answers
+the question with "no" or "only if" is relevant too: "minibar is never reimbursable" answers "can I
+claim a minibar bill?", and a list of the allowed tools answers "may I use tool X?".
+Answer relevant=false if the chunk is about a different topic, even when it shares words with the
+question. The question may be in Vietnamese and the chunk in English."""
 
 REWRITE_SYSTEM_PROMPT = """You rewrite a user question into a better search query for an English
 company handbook (Tekora Software). Translate to English if needed, expand abbreviations, and
@@ -87,6 +91,7 @@ CLARIFY_MESSAGES = {
 }
 
 SOURCES_LABEL = {"vi": "Nguồn", "en": "Sources"}
+LANGUAGE_NAMES = {"vi": "Vietnamese", "en": "English"}
 
 ACTION_SYSTEM_PROMPT = """You are the Action Agent of DevMate at Tekora Software.
 The Jira project is {project}. Turn the user's latest message into exactly one action:
@@ -107,19 +112,22 @@ assignee: "me" when the user means themselves ("cho tôi", "cho mình", "to me")
 status: target status for update_ticket or a filter for list_tickets ("To Do", "In Progress",
 "Done"...), "" otherwise. priority: Highest, High, Medium, Low or Lowest, "" for no change.
 comment: the comment text to add, "" otherwise.
-For create_ticket: summary = short imperative title (max 12 words) in the user's language;
-description = 2-5 lines of context and acceptance criteria as "- " bullets; issue_type = "Bug" for
-defects, "Story" for user-facing features, otherwise "Task". For list_tickets issue_type is a filter
-("" = any type). For estimate_effort: estimate_days = realistic effort in engineer-days (0.5-30) for
-one mid-level engineer incl. tests and review; story_points = closest Fibonacci (1-13); rationale =
-one sentence in the user's language. Leave fields that do not apply to the chosen tool empty."""
+Write summary, description and rationale in {language}.
+For create_ticket: summary = short imperative title (max 12 words); description = 2-5 lines of
+context and acceptance criteria as "- " bullets; issue_type = "Bug" for defects, "Story" for
+user-facing features, otherwise "Task". For list_tickets issue_type is a filter ("" = any type).
+For estimate_effort: summary = the work in a few words, rationale = one sentence.
+For create_ticket and estimate_effort always give two numbers for the same amount of work:
+estimate_days = realistic effort in engineer-days (0.5-30) for one mid-level engineer incl. tests
+and review; story_points = closest Fibonacci (1-13).
+Leave fields that do not apply to the chosen tool empty."""
 
 ACTION_MESSAGES = {
     "confirm": {
         "vi": "Mình sẽ tạo ticket Jira dưới đây trong project {project}. Bấm **Xác nhận** để tạo "
         "hoặc **Huỷ** để bỏ qua.",
-        "en": "I will create the following Jira ticket in project {project}. Click **Confirm** "
-        "to create it or **Cancel** to skip.",
+        "en": "I will create the following Jira ticket in project {project}. Click **Xác nhận** "
+        "(Confirm) to create it or **Huỷ** (Cancel) to skip.",
     },
     "created": {
         "vi": "Đã tạo ticket **{key}**: {summary} ({url}).",
@@ -150,14 +158,14 @@ ACTION_MESSAGES = {
     "confirm_update": {
         "vi": "Mình sẽ cập nhật ticket **{key}** như dưới đây. Bấm **Xác nhận** để áp dụng hoặc "
         "**Huỷ** để bỏ qua.",
-        "en": "I will update ticket **{key}** as shown below. Click **Confirm** to apply or "
-        "**Cancel** to skip.",
+        "en": "I will update ticket **{key}** as shown below. Click **Xác nhận** (Confirm) to "
+        "apply or **Huỷ** (Cancel) to skip.",
     },
     "confirm_delete": {
         "vi": "Mình sẽ **xoá vĩnh viễn** ticket **{key}** trên Jira, không khôi phục được. Bấm "
         "**Xác nhận** để xoá hoặc **Huỷ** để giữ lại.",
         "en": "I will **permanently delete** ticket **{key}** in Jira; this cannot be undone. "
-        "Click **Confirm** to delete or **Cancel** to keep it.",
+        "Click **Xác nhận** (Confirm) to delete or **Huỷ** (Cancel) to keep it.",
     },
     "updated": {
         "vi": "Đã cập nhật **{key}**: {changes} ({url}).",

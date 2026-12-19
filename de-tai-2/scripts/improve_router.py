@@ -6,6 +6,7 @@ Sub-commands::
 
     python scripts/improve_router.py eval --version v1          # accuracy of one prompt
     python scripts/improve_router.py eval --keyword             # keyword baseline (E1)
+    python scripts/improve_router.py eval --version v2 --testset eval/router_fresh.jsonl
     python scripts/improve_router.py push --version v1          # upload prompt to Langfuse
     python scripts/improve_router.py collect                    # bad traces -> failure_cases
     python scripts/improve_router.py improve [--push]           # build v2, regression gate
@@ -13,9 +14,11 @@ Sub-commands::
 Loop: 👎 feedback, a low ``faithfulness`` judge score or a low ``route_confidence`` puts the
 query into the Langfuse dataset ``failure_cases`` (``collect``). A person fills
 ``expected_output = {"route": "rag" | "general" | "action"}`` in the Langfuse UI (or in
-``eval/failure_cases.jsonl``). ``improve`` asks the LLM for a v2 prompt that fixes these
-cases, evaluates v1 and v2 on ``eval/router_testset.jsonl`` and only accepts v2 when it is at
-least as accurate AND does not break any question v1 answered correctly. Accepted prompts are
+``eval/failure_cases.jsonl``). ``improve`` asks a stronger model for a v2 prompt that fixes these
+cases and keeps the questions v1 already routes correctly, evaluates v1 and v2 on
+``eval/router_testset.jsonl`` and only accepts v2 when it is at least as accurate AND does not
+break any question v1 answered correctly. It writes ``--attempts`` candidates and, of those that
+pass this gate, keeps the one that fixes the most failure cases. Accepted prompts are
 saved as ``prompts/router_v2.txt`` and, with ``--push``, published to Langfuse with label
 ``production``, so the backend picks them up without a redeploy; the version is tagged on
 every trace.
@@ -46,6 +49,10 @@ TESTSET = PROJECT_ROOT / "eval" / "router_testset.jsonl"
 FAILURES_FILE = PROJECT_ROOT / "eval" / "failure_cases.jsonl"
 RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 DATASET_NAME = "failure_cases"
+# Writes the new prompt, once per improvement (about 0.02 USD). The router itself stays on
+# MODEL_NAME: gpt-4o-mini follows a good prompt well, but when it has to write one it fixes some
+# questions and breaks others.
+PROMPT_WRITER = "gpt-6-sol"
 
 META_PROMPT = """You improve the system prompt of an LLM router for DevMate, the internal assistant
 of Tekora Software. The router outputs route "rag" (answer must come from Tekora's internal
@@ -54,12 +61,14 @@ compensation, internal documents, Confluence pages, status of Jira tickets), "ac
 Jira ticket, estimate effort, write the weekly report) or "general" (greetings, general
 programming, maths, general knowledge, follow-ups).
 
-Below is the current prompt and questions it misrouted, with the correct route.
+Below are the current prompt, the questions it gets wrong and questions it gets right. Each question
+names its correct route, and that label is always right.
 Write an improved prompt that:
 - keeps every rule and example of the current prompt that is still correct,
 - adds rules and a few short examples that generalise the mistakes (do not just list them all),
+- sends every question in both lists to its correct route: no rule or example may say otherwise,
 - keeps asking for route, confidence (0-1, below 0.6 only when truly ambiguous) and reason.
-Return ONLY the new prompt text."""
+Return ONLY the new prompt text, without the two lists."""
 
 
 # --------------------------------------------------------------------------- data
@@ -86,7 +95,12 @@ def _langfuse():  # noqa: ANN202
 def labelled_failures(use_langfuse: bool = True) -> list[dict[str, Any]]:
     """Return failure cases that have a human label, from Langfuse and the local file."""
     cases = [
-        {"query": c["query"], "expected_route": c["expected_route"], "origin": "local"}
+        {
+            "query": c["query"],
+            "predicted": c.get("route_taken"),
+            "expected_route": c["expected_route"],
+            "origin": "local",
+        }
         for c in load_jsonl(FAILURES_FILE)
         if c.get("expected_route") in ("rag", "general", "action")
     ]
@@ -96,7 +110,15 @@ def labelled_failures(use_langfuse: bool = True) -> list[dict[str, Any]]:
                 expected = (item.expected_output or {}).get("route")
                 query = (item.input or {}).get("query")
                 if query and expected in ("rag", "general", "action"):
-                    cases.append({"query": query, "expected_route": expected, "origin": "langfuse"})
+                    taken = (item.metadata or {}).get("route_taken")
+                    cases.append(
+                        {
+                            "query": query,
+                            "predicted": taken,
+                            "expected_route": expected,
+                            "origin": "langfuse",
+                        }
+                    )
         except Exception as exc:  # noqa: BLE001
             print(f"[warn] cannot read Langfuse dataset {DATASET_NAME}: {exc}")
     unique = {c["query"]: c for c in cases}
@@ -153,6 +175,18 @@ def evaluate(
     }
 
 
+def dev_queries(testset: list[dict[str, Any]]) -> set[str]:
+    """Questions the prompt writer may see: the even half. The odd half stays unseen."""
+    return {row["query"] for index, row in enumerate(testset) if index % 2 == 0}
+
+
+def held_out_accuracy(predictions: list[dict[str, Any]], testset: list[dict[str, Any]]) -> float:
+    """Accuracy on the questions the model never saw while it was writing the new prompt."""
+    dev = dev_queries(testset)
+    unseen = [p["correct"] for p in predictions if p["query"] not in dev]
+    return round(sum(unseen) / max(1, len(unseen)), 4)
+
+
 def save_result(name: str, payload: dict[str, Any]) -> Path:
     """Write a result JSON into eval/results/."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -172,12 +206,17 @@ def _print_summary(result: dict[str, Any]) -> None:
 
 # --------------------------------------------------------------------------- commands
 def cmd_eval(args: argparse.Namespace) -> None:
-    """Evaluate one router prompt version (or the keyword baseline) on the test set."""
-    rows = load_jsonl(TESTSET)
+    """Evaluate one router prompt version (or the keyword baseline) on a question file."""
+    rows = load_jsonl(args.testset)
+    if not rows:
+        raise SystemExit(f"No questions in {args.testset}")
     prompt = None if args.keyword else read_local_router_prompt(args.version)
     result = evaluate(rows, prompt)
     _print_summary(result)
-    print("saved", save_result(f"router_{result['prompt_version']}", result))
+    # the Admin tab shows the newest router_*.json, so only the main test set writes one
+    main_set = args.testset.resolve() == TESTSET.resolve()
+    name = "router" if main_set else args.testset.stem.removeprefix("router_")
+    print("saved", save_result(f"{name}_{result['prompt_version']}", result))
 
 
 def cmd_push(args: argparse.Namespace) -> None:
@@ -262,74 +301,153 @@ def cmd_collect(args: argparse.Namespace) -> None:
     print(f"{added} new failure cases. Label expected_route in Langfuse or {FAILURES_FILE}.")
 
 
-def generate_candidate(current: RouterPrompt, failures: list[dict[str, Any]]) -> str:
-    """Ask the LLM for an improved router prompt that fixes the failures."""
-    cases = "\n".join(f'- "{c["query"]}" -> {c["expected_route"]}' for c in failures)
+def describe_failure(case: dict[str, Any]) -> str:
+    """One line about a failure for the LLM that writes the next prompt.
+
+    It names the correct route and the wrong one: a bare ``question -> general`` in a list of
+    misrouted questions was read as "wrongly sent to general", and the label was learnt backwards.
+    """
+    expected, taken = case["expected_route"], case.get("predicted")
+    wrong = f', wrongly sent to "{taken}"' if taken and taken != expected else ""
+    return f'- "{case["query"]}" (correct route: "{expected}"{wrong})'
+
+
+def generate_candidate(
+    current: RouterPrompt,
+    failures: list[dict[str, Any]],
+    keep: list[dict[str, Any]],
+    writer: str,
+) -> str:
+    """Ask a model for a better router prompt.
+
+    Args:
+        current: Prompt to improve.
+        failures: Labelled questions it sends to the wrong agent.
+        keep: Questions it routes correctly. Without them the writer generalises the failures too
+            far and breaks their look-alikes.
+        writer: Model that writes the prompt.
+
+    Returns:
+        The text of the new prompt.
+    """
+    wrong = "\n".join(describe_failure(c) for c in failures)
+    right = "\n".join(f'- "{c["query"]}" (correct route: "{c["expected_route"]}")' for c in keep)
     messages = [
         SystemMessage(content=META_PROMPT),
-        HumanMessage(content=f"CURRENT PROMPT:\n{current.text}\n\nMISROUTED QUESTIONS:\n{cases}"),
+        HumanMessage(
+            content=f"CURRENT PROMPT:\n{current.text}\n\nQUESTIONS IT GETS WRONG:\n{wrong}\n\n"
+            f"QUESTIONS IT GETS RIGHT:\n{right}"
+        ),
     ]
-    answer = get_chat_model().invoke(messages)
+    answer = get_chat_model(writer).invoke(messages)
     return str(answer.content).strip()
 
 
 def cmd_improve(args: argparse.Namespace) -> None:
-    """Build router v2 from labelled failures and accept it only if there is no regression."""
+    """Write router v2 from labelled failures and accept it only if there is no regression."""
+    if get_settings().llm_provider != "openai":
+        raise SystemExit("improve needs the real model: set OPENAI_API_KEY in .env")
     testset = load_jsonl(TESTSET)
-    failures = labelled_failures(use_langfuse=not args.offline)
     current = read_local_router_prompt(args.base)
-
     baseline = evaluate(testset, current)
     _print_summary(baseline)
-    if args.mine_testset:
-        # Without real user feedback yet: learn from v1 errors on the dev half of the test set
-        # (even indexes). The odd half stays unseen, so its accuracy is a fair check.
-        dev = {r["query"] for i, r in enumerate(testset) if i % 2 == 0}
-        failures += [p for p in baseline["predictions"] if not p["correct"] and p["query"] in dev]
+
+    # A dislike can also be about the wording: only a wrong route is something to learn here.
+    labelled = labelled_failures(use_langfuse=not args.offline)
+    failures = [c for c in labelled if c["predicted"] != c["expected_route"]]
+    # The writer sees the even half of the test set. The odd half stays unseen, so its accuracy
+    # is a fair check.
+    dev = dev_queries(testset)
+    seen = [p for p in baseline["predictions"] if p["query"] in dev]
+    keep = [p for p in seen if p["correct"]]
+    if args.mine_testset:  # no user feedback yet: learn from the errors of the base prompt
+        failures += [p for p in seen if not p["correct"]]
     if not failures:
         raise SystemExit(
             "No labelled failure cases. Run `collect`, label them, or use --mine-testset."
         )
-    print(f"{len(failures)} labelled failure cases used to build the candidate")
+    print(f"{len(failures)} labelled failure cases used to write the candidates")
 
-    candidate = RouterPrompt(
-        text=generate_candidate(current, failures), version=f"local-{args.target}"
-    )
-    result = evaluate(testset, candidate)
+    base_right = {p["query"] for p in baseline["predictions"] if p["correct"]}
+    trials: list[dict[str, Any]] = []
+    for attempt in range(1, args.attempts + 1):
+        text = generate_candidate(current, failures, keep, args.writer)
+        candidate = RouterPrompt(text=text, version=f"local-{args.target}")
+        result = evaluate(testset, candidate)
+        regressions = [
+            p["query"]
+            for p in result["predictions"]
+            if not p["correct"] and p["query"] in base_right
+        ]
+        trial = {
+            "passed": result["accuracy"] >= baseline["accuracy"] and not regressions,
+            "fixed": evaluate(failures, candidate)["accuracy"],
+            "accuracy": result["accuracy"],
+            "regressions": regressions,
+            "candidate": candidate,
+            "result": result,
+        }
+        trials.append(trial)
+        verdict = "passed" if trial["passed"] else f"rejected, breaks {regressions}"
+        print(
+            f"candidate {attempt} of {args.attempts}: accuracy {trial['accuracy']:.2%}, "
+            f"fixes {trial['fixed']:.0%} of the failure cases, {verdict}"
+        )
+
+    best = max(trials, key=lambda x: (x["passed"], x["fixed"], x["accuracy"]))
+    candidate, result = best["candidate"], best["result"]
     _print_summary(result)
-    on_failures = evaluate(failures, candidate)
-    print(f"candidate fixes {on_failures['accuracy']:.2%} of the failure cases")
-
-    v1_right = {p["query"] for p in baseline["predictions"] if p["correct"]}
-    regressions = [
-        p["query"] for p in result["predictions"] if not p["correct"] and p["query"] in v1_right
-    ]
-    accepted = result["accuracy"] >= baseline["accuracy"] and not regressions
+    held_out = {
+        name: held_out_accuracy(run["predictions"], testset)
+        for name, run in (("base", baseline), ("candidate", result))
+    }
+    print(f"held-out half: base {held_out['base']:.2%}, candidate {held_out['candidate']:.2%}")
     report = {
         "base": current.version,
         "candidate": candidate.version,
         "accuracy_base": baseline["accuracy"],
         "accuracy_candidate": result["accuracy"],
-        "accuracy_on_failures": on_failures["accuracy"],
-        "regressions": regressions,
-        "accepted": accepted,
+        "accuracy_held_out_base": held_out["base"],
+        "accuracy_held_out_candidate": held_out["candidate"],
+        "accuracy_on_failures": best["fixed"],
+        "regressions": best["regressions"],
+        "accepted": best["passed"],
         "n_failures": len(failures),
+        "writer": args.writer,
+        "candidates": [
+            {k: x[k] for k in ("passed", "accuracy", "fixed", "regressions")} for x in trials
+        ],
         "candidate_prompt": candidate.text,
         "base_predictions": baseline["predictions"],
         "candidate_predictions": result["predictions"],
     }
     print("saved", save_result(f"improve_{args.base}_to_{args.target}", report))
-    if not accepted:
-        print(f"REJECTED: regressions={regressions}")
+    save_result(f"router_{baseline['prompt_version']}", baseline)  # shown in the Admin tab
+    if not best["passed"]:
+        print("REJECTED: every candidate broke a question that worked before")
         return
     path = PROMPTS_DIR / f"router_{args.target}.txt"
     path.write_text(candidate.text + "\n", encoding="utf-8")
-    print(f"ACCEPTED: saved {path.relative_to(PROJECT_ROOT)}")
+    save_result(f"router_{result['prompt_version']}", result)
+    print(f"ACCEPTED: saved prompts/{path.name}. Read it before it goes live.")
     if args.push:
         cmd_push(argparse.Namespace(version=args.target, no_production=False))
+    else:
+        print(
+            f"{args.target} is not live yet. Publish it with: "
+            f"python scripts/improve_router.py push --version {args.target}"
+        )
 
 
-def main() -> None:
+def _count(text: str) -> int:
+    """Argparse type: a whole number from 1 up."""
+    number = int(text)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def main(argv: list[str] | None = None) -> None:
     """Parse the command line."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
@@ -339,6 +457,7 @@ def main() -> None:
     p_eval = sub.add_parser("eval", help="evaluate a router prompt on the test set")
     p_eval.add_argument("--version", default="v1")
     p_eval.add_argument("--keyword", action="store_true", help="keyword baseline (E1)")
+    p_eval.add_argument("--testset", type=Path, default=TESTSET, help="labelled questions (JSONL)")
     p_eval.set_defaults(func=cmd_eval)
 
     p_push = sub.add_parser("push", help="upload prompts/router_<version>.txt to Langfuse")
@@ -358,9 +477,13 @@ def main() -> None:
     p_improve.add_argument(
         "--mine-testset", action="store_true", help="also learn from v1 errors on the dev half"
     )
+    p_improve.add_argument("--writer", default=PROMPT_WRITER, help="model that writes the prompt")
+    p_improve.add_argument(
+        "--attempts", type=_count, default=5, help="candidates to write; the best one is kept"
+    )
     p_improve.set_defaults(func=cmd_improve)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.func(args)
 
 

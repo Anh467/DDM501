@@ -157,6 +157,25 @@ def _run(text: str, result: dict) -> list[dict]:
     ]
 
 
+def test_final_answer_replaces_the_streamed_draft(monkeypatch):
+    """The backend may drop a made-up citation after streaming: show that version, with sources."""
+    draft = "Up to $250 per night [SEC-01]. Suites need CEO approval [SEC-99]."
+    final = (
+        "Up to $250 per night [SEC-01]. Suites need CEO approval."
+        "\n\nSources: [SEC-01] Business Travel and Expenses"
+    )
+    events = _run(draft, {"route": "rag", "response": final})
+    monkeypatch.setattr(ui, "iter_agui_events", lambda url, payload: iter(events))
+    history, *_ = _last(ui.respond("What is the hotel policy?", [], "s1", USER))
+    answer = history[-1]["content"]
+    assert "SEC-99" not in answer
+    assert "dm-sources" in answer and "Business Travel and Expenses" in answer
+
+
+def test_backend_calls_carry_the_shared_token():
+    assert ui.backend_headers()["Authorization"] == "Bearer test-token"
+
+
 def test_pending_ticket_shows_preview_and_approval_bar(monkeypatch):
     payloads = []
 

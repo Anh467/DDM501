@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 
 from app.fake_llm import FakeChatModel
 from app.graph import ROUTE_LABELS, build_graph, route_label, run_query
@@ -59,6 +60,20 @@ def test_detect_language():
     assert detect_language("What is the leave policy?") == "en"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Is there a ban on personal USB drives?", "en"),
+        ("What is Tran Minh working on?", "en"),
+        ("quy trinh code review the nao", "vi"),
+        ("nghi phep nam duoc may ngay", "vi"),
+        ("ban giup minh voi", "vi"),
+    ],
+)
+def test_detect_language_without_accents(text: str, expected: str):
+    assert detect_language(text) == expected
+
+
 # --------------------------------------------------------------------- graph routing
 def test_greeting_routes_to_general_agent(graph):
     result = run_query("Xin chào", _session(), graph=graph)
@@ -84,6 +99,41 @@ def test_unknown_policy_is_refused_without_sources(graph):
     assert result["route"] == "rag"
     assert result["sources"] == []
     assert "no information" in result["response"]
+
+
+def test_refusal_by_the_model_names_no_source():
+    class Refusing(FakeChatModel):
+        @staticmethod
+        def _rag_answer(question: str, context: str) -> str:  # noqa: ARG004
+            return "The internal documents have no information about spa vouchers."
+
+    graph = build_graph(llm=Refusing())
+    result = run_query(
+        "What is the hotel lodging policy for business travel?", _session(), graph=graph
+    )
+    assert result["sources"] == [] and "Sources" not in result["response"]
+
+
+@pytest.mark.parametrize(
+    ("question", "language"),
+    [
+        ("What is the hotel lodging policy for business travel?", "English"),
+        ("Chính sách khách sạn khi đi công tác là gì?", "Vietnamese"),
+    ],
+)
+def test_rag_prompt_names_the_language_to_answer_in(question: str, language: str):
+    """Asked for "the same language as the question", the model often answered in Vietnamese."""
+    prompts: list[str] = []
+
+    class Recording(FakeChatModel):
+        def _answer(self, messages):
+            if "Retrieved context:" in str(messages[0].content):
+                prompts.append(str(messages[0].content))
+            return super()._answer(messages)
+
+    model = Recording(grade_fn=lambda question, document: True)  # noqa: ARG005
+    run_query(question, _session(), graph=build_graph(llm=model))
+    assert f"Write the whole answer in {language}" in prompts[0]
 
 
 def test_route_labels_exist_for_both_routes():
@@ -210,6 +260,16 @@ def test_llm_lodging_policy_routes_to_rag(real_llm):
 
 
 @pytest.mark.llm
+def test_llm_asks_back_on_a_vague_message_but_not_on_a_follow_up(real_llm):
+    graph = build_graph(llm=real_llm)
+    vague = run_query("it doesn't work", _session(), graph=graph)
+    assert vague["needs_clarification"], vague["confidence"]
+    session = _session()
+    run_query("What is the hotel limit for business trips?", session, graph=graph)
+    assert not run_query("And in Tokyo?", session, graph=graph)["needs_clarification"]
+
+
+@pytest.mark.llm
 def test_llm_router_accuracy_on_sample(real_llm):
     rows = [json.loads(line) for line in TESTSET.read_text(encoding="utf-8").splitlines() if line]
     sample = rows[::5]  # 20 questions, both languages and all types
@@ -219,6 +279,47 @@ def test_llm_router_accuracy_on_sample(real_llm):
         for r in sample
     )
     assert correct / len(sample) >= 0.9
+
+
+@pytest.mark.llm
+@pytest.mark.parametrize(
+    ("question", "rule"),
+    [
+        (
+            "Can I deploy on 24 December?",
+            "No production deployment from 20 December to 3 January except P1 hotfixes.",
+        ),
+        ("Can I claim a bar bill?", "Alcohol, minibar and fines are never reimbursable."),
+    ],
+)
+def test_llm_grader_keeps_a_rule_that_says_no(real_llm, question: str, rule: str):
+    """Such rules were graded as irrelevant, and the user was told there is no information."""
+    chunk = Document(
+        f"[SEC-99] Rules\n{rule}",
+        metadata={"section_id": "SEC-99", "title": "Rules", "access": "all"},
+    )
+    graph = build_graph(
+        llm=real_llm,
+        retriever=lambda q, k, role: [chunk],  # noqa: ARG005
+        router_prompt=read_local_router_prompt("v2"),
+    )
+    result = run_query(question, _session(), graph=graph)
+    assert result["sources"] == ["SEC-99"], result["response"]
+
+
+@pytest.mark.llm
+def test_llm_answers_in_the_language_of_the_question(real_llm):
+    graph = build_graph(llm=real_llm)
+    for question, language in (
+        ("How many annual leave days do I get?", "en"),
+        ("How long is a sprint at Tekora?", "en"),
+        ("How many approvals does a pull request need?", "en"),
+        ("Một năm được nghỉ phép bao nhiêu ngày?", "vi"),
+    ):
+        result = run_query(question, _session(), graph=graph)
+        assert result["sources"], question
+        answer = result["response"].split("\n\nSources:")[0].split("\n\nNguồn:")[0]
+        assert detect_language(answer) == language, answer
 
 
 def test_router_prompt_falls_back_when_langfuse_is_down(monkeypatch):

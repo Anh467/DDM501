@@ -4,12 +4,15 @@
 Corrective RAG and Self-Hosted LLM Observability.* Internal assistant of the fictional company
 **Tekora Software**.
 
+Repository: <https://github.com/Anh467/DDM501>, folder `de-tai-2`.
 
 ## Team
-| Member | Part |
-|---|---|
-| Phan Gia Bảo | Knowledge base, router, graph, Corrective RAG, AG-UI backend, router self-improvement |
-| Nhật Anh | UI, Langfuse tracing & feedback, guardrails, auth, evaluation, README |
+| Member | Student ID | Part |
+|---|---|---|
+| Phan Gia Bảo | 25MS33061 | Knowledge base, router, graph, Corrective RAG, AG-UI backend, router self-improvement |
+| Nguyễn Nhật Anh | 25MS33063 | UI, Langfuse tracing & feedback, guardrails, auth, evaluation, README |
+| Nguyễn Anh Việt | 25MS33082 | Repository, project plan, presentation |
+| Trần Văn Bảo Thắng | 25MS33078 | Code review and fixes, evaluation runs, slides |
 
 ## Architecture
 ```
@@ -17,7 +20,7 @@ Gradio (app/ui.py)  ── AG-UI over HTTP SSE ──►  FastAPI /agent (app/se
                                                     │  LangGraph (app/graph.py), MemorySaver per session
                                                     ▼
    START → router (structured output: route, confidence, reason)
-             ├─ confidence < 0.6 ─► clarify ───────────────────────────────► END
+             ├─ confidence < 0.75 ─► clarify ──────────────────────────────► END
              ├─ general ─► general_agent (history) ────────────────────────► END
              ├─ rag ─► retrieve (Chroma, role filter) → grade_documents
              │            ▲                               │ relevant → rag_agent (cites [SEC-xx]) → END
@@ -51,8 +54,11 @@ Knowledge base (Chroma, one `source` per origin):
 | `app/dashboard.py` | Admin numbers from the Langfuse API |
 | `scripts/run_eval.py` | Experiments E1–E4 |
 | `tests/mock_agui_server.py` | Mock AG-UI backend for UI development |
-| `scripts/improve_router.py` | Failure cases → router v2 → regression gate → Langfuse |
+| `scripts/improve_router.py` | Failure cases → five candidate prompts → regression gate → Langfuse |
+| `eval/failure_cases.jsonl` | 14 disliked and labelled questions that led to router prompt v2 |
 | `eval/router_testset.jsonl` | 127 labelled questions (vi/en; easy, confusable, nonexistent policy, action incl. ticket updates, Jira, Confluence) |
+| `eval/router_fresh.jsonl` | 98 more questions, never shown to the model that writes the prompt |
+| `reports/lab4-langfuse-report.pdf` | Lab 4 report: dashboard, one full trace, scores |
 
 ## Setup
 ```bash
@@ -67,14 +73,15 @@ cp .env.example .env                 # add OPENAI_API_KEY (leave empty = offline
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPENAI_API_KEY` | – | Empty = offline fake model + hashing embeddings |
-| `MODEL_NAME` / `EMBEDDING_MODEL` | `gpt-4o-mini` / `text-embedding-3-small` | Models |
+| `MODEL_NAME` / `EMBEDDING_MODEL` | `gpt-4o-mini` / `text-embedding-3-small` | Models. OpenAI stops `gpt-4o-mini` on 14 January 2027: set `MODEL_NAME=gpt-6-luna` from then on |
 | `DATA_PATH` / `CHROMA_DIR` | `data/company_policies.txt` / `chroma_db` | Knowledge base |
-| `ROUTER_CONFIDENCE_THRESHOLD` | `0.6` | Below it the bot asks the user to rephrase |
+| `ROUTER_CONFIDENCE_THRESHOLD` | `0.75` | Below it the bot asks the user to rephrase. Clear questions get 0.8 or more, vague ones mostly 0.7 |
 | `MAX_REWRITES` | `2` | Corrective RAG retry limit |
 | `PROMPT_SOURCE` | `langfuse` | `langfuse` (label production) or `local` |
-| `ROUTER_PROMPT_VERSION` | `v1` | Local prompt file used as fallback |
+| `ROUTER_PROMPT_VERSION` | `v2` | Local prompt file used when Langfuse has no prompt or is down |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_HOST` | – / – / `http://localhost:3000` | Lab 4 |
 | `AGENT_URL` | `http://localhost:8000/agent` | Endpoint called by Gradio |
+| `AGENT_TOKEN` | created by `main.py` | Secret shared by the chat and the backend, see [Who may do what](#who-may-do-what) |
 | `DOCS_DIR` | `data/docs` | PDF / Word / text documents; `manager/` subfolder = manager-only |
 | `ATLASSIAN_URL` / `ATLASSIAN_EMAIL` / `ATLASSIAN_API_TOKEN` | – | Atlassian Cloud site; empty token = JSON simulator |
 | `JIRA_PROJECT_KEY` / `JIRA_ISSUE_TYPE` / `JIRA_JQL` | `DEV` / `Task` / `project = DEV ORDER BY updated DESC` | Tickets created and issues indexed |
@@ -85,18 +92,30 @@ cp .env.example .env                 # add OPENAI_API_KEY (leave empty = offline
 docker compose up -d            # Langfuse v2 on http://localhost:3000 (Lab 4)
 # first start creates user admin@tekora.local / devmate-admin and keys
 # pk-lf-devmate-local / sk-lf-devmate-local -> copy them into .env
+python scripts/improve_router.py push --version v2   # once per Langfuse: publish the router prompt
 python main.py                  # backend :8000 + Gradio http://localhost:7860
-# or separately:
+# or separately, with the same AGENT_TOKEN in .env for both:
 python -m app.server            # backend only
 python main.py --ui-only        # Gradio only
 ```
 
-Call the backend directly:
+Call the backend directly (without the token you are an employee, whatever `role` says):
 ```bash
 curl -N http://localhost:8000/agent -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
   -d '{"threadId":"t1","runId":"r1","messages":[{"id":"m1","role":"user","content":"What is the hotel policy for business trips?"}],
        "state":{},"tools":[],"context":[],"forwardedProps":{"traceId":"0b6c...","sessionId":"t1","role":"employee"}}'
 ```
+
+## Who may do what
+- The chat checks the password and sends `Authorization: Bearer <AGENT_TOKEN>` with every request.
+  Only then does the backend believe the `role` and open `/admin/*`. No token means employee
+  rights, a wrong token means 401.
+- The role filter is part of the vector search, so a manager-only chunk never reaches the model
+  for an employee.
+- Personal data is masked and prompt-injection phrases are refused in the chat, and again in the
+  backend for anyone who calls it directly.
+- Every Jira change waits for **Xác nhận** (Confirm). Two confirmations at the same moment run it
+  once.
 
 ## Jira, Confluence and documents
 **Atlassian Cloud.** Create an API token at <https://id.atlassian.com/manage-profile/security/api-tokens>
@@ -118,11 +137,12 @@ DevMate uses the JSON simulator in `data/mock_atlassian/` (created tickets go to
   git-ignored.
 
 ```bash
-curl -s localhost:8000/admin/sources | jq     # chunks per source
-curl -s -X POST localhost:8000/admin/sync     # sync Jira + Confluence now
+AUTH="Authorization: Bearer $AGENT_TOKEN"             # the value set in .env
+curl -s -H "$AUTH" localhost:8000/admin/sources | jq  # chunks per source
+curl -s -H "$AUTH" -X POST localhost:8000/admin/sync  # sync Jira + Confluence now
 ```
-After changing `prompts/router_v1.txt`, publish it so the backend uses it:
-`python scripts/improve_router.py push --version v1`.
+The backend uses the router prompt marked `production` in Langfuse. After changing a prompt file,
+publish it again: `python scripts/improve_router.py push --version v2`.
 
 ## Tests
 ```bash
@@ -132,31 +152,73 @@ ruff check .
 ```
 
 ## Router self-improvement (FR-14, FR-15)
+Dislikes, low judge scores and low confidence become failure cases. A person writes down the route
+each one should have taken. A stronger model (`gpt-6-sol`, about 0.02 USD per draft) then writes
+five prompts. A draft that breaks a question which worked is rejected; of the others, the one that
+fixes the most failures is saved. It goes live only when somebody publishes it.
+
 ```bash
-python scripts/improve_router.py eval --keyword        # E1 keyword baseline
-python scripts/improve_router.py eval --version v1     # E1 LLM router v1
-python scripts/improve_router.py push --version v1     # put v1 in Langfuse Prompt Management
-python scripts/improve_router.py collect               # 👎 / low faithfulness / low confidence → dataset failure_cases
+python scripts/improve_router.py collect             # 👎 / low faithfulness / low confidence → dataset failure_cases
 # label expected_output {"route": ...} in Langfuse (or eval/failure_cases.jsonl), then:
-python scripts/improve_router.py improve --push        # v2 accepted only if accuracy ≥ v1 and 0 regressions
+python scripts/improve_router.py improve             # saves prompts/router_v2.txt if a draft passes
+python scripts/improve_router.py push --version v2   # read the prompt first, this makes it live
+python scripts/improve_router.py eval --version v2 --testset eval/router_fresh.jsonl
 ```
-Results are written to `eval/results/`.
+
+Questions sent to the right agent, `gpt-4o-mini`, 18 December 2026:
+
+| Question set | Keyword rules | Prompt v1 | Prompt v2 |
+|---|---|---|---|
+| 127 test questions (`router_testset.jsonl`) | 84.3% | 97.6% | 98.4% |
+| 98 new questions (`router_fresh.jsonl`) | 53.1% | 76.5% | 86.7% |
+| … of these, 44 never name the company | 34.1% | 47.7% | 75.0% |
+
+- **What v1 got wrong.** It sent "How do I undo a deployment?" to the General Agent, which cannot
+  read our rollback rules. The 127 test questions hardly contain this kind, so v1 looked almost
+  perfect on them.
+- **What v2 learnt.** 14 disliked questions from a trial of 48. Of five drafts, two were rejected.
+  Asked the same 48 questions again, v2 got 45 likes instead of 33. We asked and rated them
+  ourselves; they are not real users.
+- **What it costs.** Two general questions that v1 got right now go to the RAG Agent, for example
+  "Cách xử lý xung đột trong nhóm dev?".
 
 ## Sample query log
-*(offline fake model; replace with real `gpt-4o-mini` runs before submission)*
+Real answers of `gpt-4o-mini` with router prompt v2, as an employee, on 18 December 2026:
 ```
 > Xin chào
-Xin chào! Mình là DevMate, trợ lý tri thức nội bộ của Tekora. Bạn cần gì?
-[Routed via General Agent]          route=general confidence=0.8
+Xin chào! Bạn cần giúp gì hôm nay?
+[Routed via General Agent]          confidence=1.0
 
 > What is the hotel lodging policy for business travel?
-Lodging (hotel / accommodation) is NOT included in the per diem. [SEC-01] ...
-📚 Sources: [SEC-01] Business Travel and Expenses
-[Routed via RAG Agent]              route=rag confidence=0.95 retry_count=0
+The hotel lodging policy for business travel is as follows:
+- Lodging is **not included** in the per diem and is reimbursed separately at the actual cost.
+- The reimbursement limit is **up to $250 per night** in standard cities and **up to $350 per
+  night** in high-cost cities (Tokyo, Singapore, San Francisco, New York, London).
+- Book hotels through the Travel Portal whenever possible; if booked elsewhere, keep the itemised
+  hotel invoice [SEC-01].
+Sources: [SEC-01] Business Travel and Expenses
+[Routed via RAG Agent]              confidence=0.9 retry_count=0
+
+> Bao lâu thì được làm việc từ xa?
+Nhân viên có thể yêu cầu làm việc từ xa chỉ sau khi hoàn thành **6 tháng** làm việc tại Tekora (tức
+là sau thời gian thử việc và đánh giá đầu tiên) [SEC-02].
+Nguồn: [SEC-02] Remote and Hybrid Work
+[Routed via RAG Agent]              confidence=0.9 retry_count=0
 
 > Do we have a policy for bringing pets to the office?
-Sorry, Tekora's internal handbook has no information about this question. ...
-[Routed via RAG Agent]              route=rag retry_count=2 (Corrective RAG retried twice)
+Sorry, Tekora's internal handbook has no information about this question. Please check with HR or
+your manager.
+[Routed via RAG Agent]              confidence=0.9 retry_count=2 (Corrective RAG searched again twice)
+
+> Create a ticket: the login page crashes on Safari
+I will create the following Jira ticket in project DEV. Click **Xác nhận** (Confirm) to create it or
+**Huỷ** (Cancel) to skip.           (+ preview card)
+[Routed via Action Agent]           confidence=1.0
+
+> it doesn't work
+I am not sure whether you are asking about Tekora's internal handbook or a general question. Could
+you rephrase? For example: "What is the company travel policy?" or "Explain Python decorators".
+[Routed via General Agent]          confidence=0.7 needs_clarification
 ```
 
 ## Demo accounts (Gradio login)
@@ -175,18 +237,64 @@ Each chat turn:
    per browser tab), `role` and `user_id`.
 2. The backend creates the trace with that ID and runs the graph with the Langfuse
    `CallbackHandler`: every node (`router`, `retrieve`, `grade_documents`, `rewrite_query`,
-   `rag_agent` / `general_agent`) is a nested span; LLM generations carry tokens and USD cost
-   (`gpt-4o-mini` price table built into Langfuse).
+   `rag_agent` / `general_agent`) is a nested span; LLM generations carry tokens and USD cost. The
+   app sends the exact cost (price table in `app/llm.py`), because Langfuse v2 counts the prompt
+   tokens that OpenAI bills at half price as free and does not know new models.
 3. After the run the trace gets metadata `route_taken`, `route_confidence`, `route_reason`,
-   `router_prompt_version`, `retry_count`, `sources`, `role` and tags `devmate`, `role:*`,
-   `route:*`, `router_prompt:*`.
-4. RAG answers are judged in the background → score `faithfulness` (0–1).
+   `router_prompt_version`, `retry_count`, `sources`, `role`, `run_seconds` (and `resume_seconds`
+   for the part after an approval, so the wait for the user is not counted) and tags `devmate`,
+   `role:*`, `route:*`, `router_prompt:*`. The trace input is the question itself.
+4. RAG answers are judged in the background → score `faithfulness` (0–1). The judge's own call is
+   not part of the trace.
 5. 👍 / 👎 → score `helpfulness` = 1.0 / 0.0 on the same trace. Blocked injections → score `injection` = 1.
 
-If Langfuse is down the chat keeps working (tracing calls never raise).
+If Langfuse is down the chat keeps working (tracing calls never raise), and a like or dislike is
+reported as not saved.
+
+Measured on 120 turns: 0.042 USD in total. One question costs about 0.0002 USD on the General Agent,
+0.0003 on the Action Agent and 0.0005 on the RAG Agent, and takes 4.8, 3.5 and 5.7 seconds (median).
+A RAG question needs 6 model calls when the first search finds the answer, and up to 19 when it ends
+in a refusal.
 
 ## Experiments
 ```bash
 python scripts/run_eval.py                 # E1–E4, writes eval/results/E*.json + summary_*.md
 python scripts/run_eval.py --only E1 --limit 30
 ```
+Results of 18 December 2026, with the Jira simulator. The app ran on `gpt-4o-mini`; the scores of E2
+and E4 come from `gpt-5.4-mini`, which is not one of the compared models.
+
+**E1, do we need a model to route?** Yes. On the 127 test questions, keyword rules are right
+84.3% of the time and only 59.3% on look-alikes. The LLM router (v1) reaches 97.6%, for
+0.00010 USD and 1.6 s per message.
+
+**E2, does Corrective RAG pay off?** 71 questions for the RAG Agent, 10 of them about policies that
+do not exist:
+
+| | Made-up answers | Answerable questions refused | Faithfulness | USD per question | Median seconds |
+|---|---|---|---|---|---|
+| Plain RAG | 1 of 10 | 0.0% | 0.99 | 0.00028 | 4.9 |
+| Corrective RAG | 0 of 10 | 0.0% | 0.99 | 0.00049 | 6.3 |
+
+Plain RAG answered the question about the yearly company trip with the rules for business travel.
+Corrective RAG said that it has no information, for 1.4 s and 0.0002 USD more per question. Note that
+faithfulness does not show this mistake: the made-up answer is faithful, but to the wrong document.
+
+**E3, does prompt v2 break anything?** No. 97.6% → 98.4% on the test questions, 1 fixed,
+0 broken. The larger effect is on new questions, see the table above.
+
+**E4, what if `gpt-4o-mini` is gone?** 30 questions per model, 10 for each agent:
+
+| Model | Agent | Quality (0–1) | USD per question | Median seconds |
+|---|---|---|---|---|
+| gpt-4o-mini | General | 1.00 | 0.00021 | 4.2 |
+| gpt-6-luna | General | 1.00 | 0.00009 | 2.7 |
+| gpt-4o-mini | RAG | 1.00 | 0.00041 | 4.8 |
+| gpt-6-luna | RAG | 1.00 | 0.00034 | 5.7 |
+| gpt-4o-mini | Action | 0.90 | 0.00032 | 4.2 |
+| gpt-6-luna | Action | 0.91 | 0.00022 | 3.5 |
+
+OpenAI names `gpt-6-luna` as the replacement. It scores the same, costs less on every agent, and only
+handbook answers take a little longer. As the router, with prompt v2, it gets 99.2% of the test
+questions and 95.9% of the new ones (`gpt-4o-mini`: 98.4% and 86.7%). The switch is one line in
+`.env`. `gpt-4o-mini` stays the default for now because every number and picture here comes from it.

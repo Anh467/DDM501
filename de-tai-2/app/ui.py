@@ -125,13 +125,19 @@ WELCOME = f"""
 # --------------------------------------------------------------------------- AG-UI client
 def iter_agui_events(url: str, payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
     """POST an AG-UI request and yield the decoded SSE events."""
-    headers = {"Accept": "text/event-stream"}
+    headers = {"Accept": "text/event-stream", **backend_headers()}
     timeout = httpx.Timeout(connect=5.0, read=60.0, write=10.0, pool=5.0)
     with httpx.stream("POST", url, json=payload, headers=headers, timeout=timeout) as response:
         response.raise_for_status()
         for line in response.iter_lines():
             if line.startswith("data:"):
                 yield json.loads(line[5:].strip())
+
+
+def backend_headers() -> dict[str, str]:
+    """Headers proving to the backend that the request comes from this chat server."""
+    token = get_settings().agent_token
+    return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def build_payload(
@@ -512,7 +518,10 @@ def _stream_turn(
                 preview = render_ticket_preview(pending) if pending else ""
                 if pending:
                     trace_map[PENDING_KEY] = trace_id
-                _set_answer(f"{format_answer(text)}{preview}\n\n{badge}")
+                # the backend may have removed made-up citations and added the sources after the
+                # text was streamed, so its final answer replaces the streamed draft
+                answer = result.get("response") or text
+                _set_answer(f"{format_answer(answer)}{preview}\n\n{badge}")
                 _close_steps()
             elif kind == "RUN_ERROR":
                 finished = True
@@ -677,7 +686,7 @@ def refresh_sources(user: dict[str, Any] | None) -> tuple[str, Any]:
     """Load the knowledge sources table from the backend (admin only)."""
     _require_admin(user)
     try:
-        response = httpx.get(backend_url("/admin/sources"), timeout=10)
+        response = httpx.get(backend_url("/admin/sources"), headers=backend_headers(), timeout=10)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         return render_source_status(None, f"Không gọi được backend: {exc}"), []
@@ -696,7 +705,7 @@ def sync_atlassian(user: dict[str, Any] | None) -> tuple[str, str, Any]:
     """Sync Jira and Confluence now (admin only)."""
     _require_admin(user)
     try:
-        response = httpx.post(backend_url("/admin/sync"), timeout=300)
+        response = httpx.post(backend_url("/admin/sync"), headers=backend_headers(), timeout=300)
     except httpx.HTTPError as exc:
         return alert(f"Không gọi được backend: {html.escape(str(exc))}"), *refresh_sources(user)
     if response.status_code != 200:
@@ -734,7 +743,11 @@ def upload_documents(
             handles.append(handle)
             parts.append(("files", (path.name, handle, "application/octet-stream")))
         response = httpx.post(
-            backend_url("/admin/upload"), files=parts, data={"access": access}, timeout=300
+            backend_url("/admin/upload"),
+            files=parts,
+            data={"access": access},
+            headers=backend_headers(),
+            timeout=300,
         )
         response.raise_for_status()
     except httpx.HTTPError as exc:

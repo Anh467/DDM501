@@ -18,7 +18,7 @@ import time
 import httpx
 import uvicorn
 
-from app.config import get_settings
+from app.config import ensure_agent_token, get_settings
 
 
 def start_server_in_background() -> None:
@@ -48,7 +48,11 @@ def main() -> None:
 
         server_main()
         return
-    if not args.ui_only:
+    if args.ui_only:
+        if not get_settings().agent_token:
+            print("AGENT_TOKEN is not set: the backend will treat every user as an employee.")
+    else:
+        ensure_agent_token()
         start_server_in_background()
     from app import observability
     from app.auth import authenticate

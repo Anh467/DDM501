@@ -4,7 +4,7 @@ Owner: Nhật Anh (N7).
 
     python scripts/run_eval.py                         # all experiments, full test set
     python scripts/run_eval.py --only E1,E2 --limit 30 # subset, first 30 questions
-    python scripts/run_eval.py --models gpt-4o-mini,gpt-4.1-nano   # models compared in E4
+    python scripts/run_eval.py --models gpt-4o-mini,gpt-6-luna   # models compared in E4
 
 E1  keyword router vs LLM router v1: accuracy, latency, cost
 E2  plain RAG vs Corrective RAG: faithfulness, correct refusals on non-existent policies
@@ -22,7 +22,7 @@ import statistics
 import sys
 import time
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -30,50 +30,26 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from langchain_core.callbacks import UsageMetadataCallbackHandler  # noqa: E402
-from langchain_core.language_models import BaseChatModel  # noqa: E402
 
 from app.config import PROJECT_ROOT, get_settings  # noqa: E402
 from app.graph import build_graph, run_query  # noqa: E402
 from app.judge import judge_faithfulness, judge_helpfulness  # noqa: E402
+from app.llm import cost_usd, get_chat_model  # noqa: E402
 from app.prompts import PROMPTS_DIR, read_local_router_prompt  # noqa: E402
 from app.router import classify, keyword_classify  # noqa: E402
 from scripts.improve_router import TESTSET, load_jsonl, save_result  # noqa: E402
 
-# USD per 1M tokens (input, output). Check the OpenAI pricing page before reporting.
-PRICES = {
-    "gpt-4o-mini": (0.15, 0.60),
-    "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-4.1-nano": (0.10, 0.40),
-    "gpt-4o": (2.50, 10.00),
-}
+# OpenAI stops gpt-4o-mini on 2027-01-14 and names gpt-6-luna as its replacement.
+COMPARED_MODELS = "gpt-4o-mini,gpt-6-luna"
+# Not one of the compared models: gpt-4o-mini judged its own answers, and gave 0 to the right
+# answer of "What is 15% of 240?". This one was right on 19 of 19 answers with a known verdict.
+JUDGE_MODEL = "gpt-5.4-mini"
 RESULTS_DIR = PROJECT_ROOT / "eval" / "results"
 
 
-def make_model(name: str) -> BaseChatModel:
-    """Return a chat model by name (the fake model when running offline)."""
-    settings = get_settings()
-    if settings.llm_provider != "openai":
-        from app.fake_llm import FakeChatModel
-
-        return FakeChatModel()
-    from langchain_openai import ChatOpenAI
-
-    return ChatOpenAI(
-        model=name, temperature=0, api_key=settings.openai_api_key, stream_usage=True, timeout=30
-    )
-
-
 def usage_cost(handler: UsageMetadataCallbackHandler) -> float:
-    """Convert token usage recorded by a callback into USD."""
-    total = 0.0
-    for model, usage in handler.usage_metadata.items():
-        key = next((k for k in sorted(PRICES, key=len, reverse=True) if model.startswith(k)), None)
-        if key is None:
-            continue
-        price_in, price_out = PRICES[key]
-        total += usage.get("input_tokens", 0) * price_in / 1e6
-        total += usage.get("output_tokens", 0) * price_out / 1e6
-    return total
+    """Convert token usage recorded by a callback into USD (0 for a model without a price)."""
+    return sum(sum(cost_usd(m, u) or (0.0, 0.0)) for m, u in handler.usage_metadata.items())
 
 
 def _median(values: list[float]) -> float:
@@ -84,10 +60,40 @@ def _mean(values: list[float]) -> float:
     return round(statistics.fmean(values), 4) if values else 0.0
 
 
+def mean_usd(costs: list[float]) -> float:
+    """Average cost in USD. A router call costs about 0.0001 USD, so keep eight decimals."""
+    return round(statistics.fmean(costs), 8) if costs else 0.0
+
+
+def sample_per_route(rows: list[dict[str, Any]], per_route: int) -> list[dict[str, Any]]:
+    """Return the first ``per_route`` questions of every route, so each route is measured."""
+    taken: Counter[str] = Counter()
+    sample = []
+    for row in rows:
+        if taken[row["expected_route"]] < per_route:
+            taken[row["expected_route"]] += 1
+            sample.append(row)
+    return sample
+
+
+def context_used(graph: Any, session_id: str) -> str:
+    """Return the retrieved text the last answer of a session was based on, for the judge."""
+    state = graph.get_state({"configurable": {"thread_id": session_id}}).values
+    return state.get("context") or "(no relevant context: the correct answer is a refusal)"
+
+
+def shown_answer(result: dict[str, Any]) -> str:
+    """The answer as the user sees it: with the preview card of a change waiting for approval."""
+    card = result.get("pending_action") or {}
+    fields = ("summary", "issue_type", "description", "estimate_days", "story_points", "changes")
+    lines = [f"{name}: {card[name]}" for name in fields if card.get(name)]
+    return result["response"] + ("\n\nPreview card:\n" + "\n".join(lines) if lines else "")
+
+
 # --------------------------------------------------------------------------- E1
 def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Keyword router vs LLM router v1."""
-    llm, prompt = make_model(get_settings().model_name), read_local_router_prompt("v1")
+    llm, prompt = get_chat_model(), read_local_router_prompt("v1")
     out: dict[str, Any] = {}
     for name in ("keyword", "llm_v1"):
         correct, latencies, costs = [], [], []
@@ -110,25 +116,27 @@ def experiment_e1(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "accuracy": _mean([float(c) for c in correct]),
             "accuracy_by_type": {t: _mean([float(v) for v in vs]) for t, vs in by_type.items()},
             "median_latency_s": _median(latencies),
-            "avg_cost_usd": _mean(costs),
+            "avg_cost_usd": mean_usd(costs),
         }
     return out
 
 
 # --------------------------------------------------------------------------- E2
-def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def experiment_e2(rows: list[dict[str, Any]], judge: str = JUDGE_MODEL) -> dict[str, Any]:
     """Plain RAG vs Corrective RAG on the questions that expect the RAG route."""
     rag_rows = [r for r in rows if r["expected_route"] == "rag"]
-    model = make_model(get_settings().model_name)
+    model, judge_llm = get_chat_model(), get_chat_model(judge)
     out: dict[str, Any] = {}
     for name, corrective in (("plain_rag", False), ("corrective_rag", True)):
         graph = build_graph(llm=model, corrective=corrective)
         faith, refusals_ok, false_refusals, latencies, retries, costs = [], [], [], [], [], []
+        answered_nonexistent = []
         for row in rag_rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
+            session = str(uuid.uuid4())
             result = run_query(
-                row["query"], str(uuid.uuid4()), role="manager", callbacks=[handler], graph=graph
+                row["query"], session, role="manager", callbacks=[handler], graph=graph
             )
             latencies.append(time.perf_counter() - start)
             costs.append(usage_cost(handler))
@@ -138,34 +146,25 @@ def experiment_e2(rows: list[dict[str, Any]]) -> dict[str, Any]:
             refused = not result["sources"]
             if row["type"] == "nonexistent_policy":
                 refusals_ok.append(float(refused))
+                if not refused:
+                    answered_nonexistent.append(row["query"])
             else:
                 false_refusals.append(float(refused))
             score = judge_faithfulness(
-                row["query"], _context_of(result), result["response"], llm=model
+                row["query"], context_used(graph, session), result["response"], llm=judge_llm
             )
             faith.append(score.score)
         out[name] = {
             "questions": len(rag_rows),
             "faithfulness_avg": _mean(faith),
             "correct_refusal_rate_nonexistent": _mean(refusals_ok),
+            "answered_nonexistent": answered_nonexistent,
             "false_refusal_rate_existing": _mean(false_refusals),
             "avg_retries": _mean([float(r) for r in retries]),
             "median_latency_s": _median(latencies),
-            "avg_cost_usd": _mean(costs),
+            "avg_cost_usd": mean_usd(costs),
         }
     return out
-
-
-def _context_of(result: dict[str, Any]) -> str:
-    """Rebuild the context the answer was based on from its cited sections."""
-    from app import database
-
-    if not result["sources"]:
-        return "(no relevant context: the correct answer is a refusal)"
-    chunks = database.build_chunks(get_settings().data_path.read_text(encoding="utf-8"))
-    return database.format_docs(
-        [c for c in chunks if c.metadata["section_id"] in result["sources"]]
-    )
 
 
 # --------------------------------------------------------------------------- E3
@@ -173,7 +172,7 @@ def experiment_e3(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Router v1 vs v2 on the same questions."""
     if not (PROMPTS_DIR / "router_v2.txt").exists():
         return {"skipped": "prompts/router_v2.txt does not exist; run improve_router.py improve"}
-    llm = make_model(get_settings().model_name)
+    llm = get_chat_model()
     predictions = {}
     for version in ("v1", "v2"):
         prompt = read_local_router_prompt(version)
@@ -190,25 +189,28 @@ def experiment_e3(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- E4
-def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, Any]:
+def experiment_e4(
+    rows: list[dict[str, Any]], models: list[str], judge: str = JUDGE_MODEL
+) -> dict[str, Any]:
     """USD per query and answer quality per route and per model."""
-    judge_llm = make_model(get_settings().model_name)
+    judge_llm = get_chat_model(judge)
     table: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
     for model_name in models:
-        graph = build_graph(llm=make_model(model_name))
+        graph = build_graph(llm=get_chat_model(model_name))
         for row in rows:
             handler = UsageMetadataCallbackHandler()
             start = time.perf_counter()
+            session = str(uuid.uuid4())
             result = run_query(
-                row["query"], str(uuid.uuid4()), role="manager", callbacks=[handler], graph=graph
+                row["query"], session, role="manager", callbacks=[handler], graph=graph
             )
             latency = time.perf_counter() - start
             if result["route"] == "rag":
                 quality = judge_faithfulness(
-                    row["query"], _context_of(result), result["response"], llm=judge_llm
+                    row["query"], context_used(graph, session), result["response"], llm=judge_llm
                 ).score
             else:
-                quality = judge_helpfulness(row["query"], result["response"], llm=judge_llm).score
+                quality = judge_helpfulness(row["query"], shown_answer(result), llm=judge_llm).score
             key = f"{model_name} / {result['route']}"
             table[key]["cost"].append(usage_cost(handler))
             table[key]["quality"].append(quality)
@@ -216,7 +218,7 @@ def experiment_e4(rows: list[dict[str, Any]], models: list[str]) -> dict[str, An
     return {
         key: {
             "n": len(v["cost"]),
-            "avg_cost_usd": _mean(v["cost"]),
+            "avg_cost_usd": mean_usd(v["cost"]),
             "avg_quality": _mean(v["quality"]),
             "median_latency_s": _median(v["latency"]),
         }
@@ -230,7 +232,8 @@ def to_markdown(results: dict[str, Any], meta: dict[str, Any]) -> str:
     lines = [
         f"# DevMate experiments – {meta['date']}",
         "",
-        f"Provider: `{meta['provider']}`, model `{meta['model']}`, {meta['n']} questions.",
+        f"Provider: `{meta['provider']}`, model `{meta['model']}`, judge `{meta['judge']}`, "
+        f"{meta['n']} questions.",
         "",
     ]
     for name, data in results.items():
@@ -264,7 +267,8 @@ def main() -> None:
     )
     parser.add_argument("--only", default="E1,E2,E3,E4", help="comma-separated experiments")
     parser.add_argument("--limit", type=int, default=0, help="use only the first N questions")
-    parser.add_argument("--models", default="gpt-4o-mini,gpt-4.1-nano", help="models for E4")
+    parser.add_argument("--models", default=COMPARED_MODELS, help="models for E4")
+    parser.add_argument("--judge", default=JUDGE_MODEL, help="model that scores E2 and E4")
     args = parser.parse_args()
 
     rows = load_jsonl(TESTSET)
@@ -275,9 +279,11 @@ def main() -> None:
     results: dict[str, Any] = {}
     runners = {
         "E1": lambda: experiment_e1(rows),
-        "E2": lambda: experiment_e2(rows),
+        "E2": lambda: experiment_e2(rows, args.judge),
         "E3": lambda: experiment_e3(rows),
-        "E4": lambda: experiment_e4(rows[:30], [m.strip() for m in args.models.split(",")]),
+        "E4": lambda: experiment_e4(
+            sample_per_route(rows, 10), [m.strip() for m in args.models.split(",")], args.judge
+        ),
     }
     for name, runner in runners.items():
         if name in wanted:
@@ -288,6 +294,7 @@ def main() -> None:
         "date": f"{datetime.now():%Y-%m-%d %H:%M}",
         "provider": settings.llm_provider,
         "model": settings.model_name,
+        "judge": args.judge,
         "n": len(rows),
     }
     report = RESULTS_DIR / f"summary_{datetime.now():%Y%m%d_%H%M%S}.md"

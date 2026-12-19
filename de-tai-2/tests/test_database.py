@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app import database
 from app.config import get_settings
 
@@ -65,3 +67,19 @@ def test_unknown_role_falls_back_to_employee():
     assert database.normalize_role("hacker") == "employee"
     assert database.normalize_role("ADMIN") == "admin"
     assert database.access_filter(None) == {"access": "all"}
+
+
+@pytest.mark.parametrize(
+    ("question", "searched"),
+    [
+        ("What does a P1 incident mean at Tekora?", "What does a P1 incident mean?"),
+        ("What is Tekora's gym membership reimbursement?", "What is gym membership reimbursement?"),
+        ("Ở Tekora, P1 nghĩa là gì?", "P1 nghĩa là gì?"),
+        ("Công ty Tekora Software quy định gì về mật khẩu?", "quy định gì về mật khẩu?"),
+        ("How long is a sprint?", "How long is a sprint?"),
+        ("Tekora", "Tekora"),
+    ],
+)
+def test_the_company_name_is_not_searched(question: str, searched: str):
+    """It is in most documents, so it pulled unrelated sections above the one with the answer."""
+    assert database.search_text(question) == searched

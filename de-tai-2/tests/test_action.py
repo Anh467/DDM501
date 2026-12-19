@@ -5,17 +5,19 @@ from __future__ import annotations
 import json
 import shutil
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.runnables import RunnableLambda
 
 from app import server
-from app.atlassian import AtlassianError, AtlassianMock
+from app.atlassian import AtlassianError, AtlassianMock, list_filter
 from app.config import get_settings
 from app.fake_llm import FakeChatModel
 from app.graph import build_graph, route_label, run_query
-from app.router import keyword_classify
+from app.router import detect_language, keyword_classify
 from tests.test_integrations import make_docx
 
 
@@ -110,6 +112,9 @@ def test_jira_failure_is_reported_not_raised():
 
 
 # --------------------------------------------------------------------------- AG-UI backend
+AUTH = {"Authorization": "Bearer test-token"}
+
+
 def _body(text: str, thread: str, **props) -> dict:
     messages = [{"id": "m1", "role": "user", "content": text}] if text else []
     return {
@@ -157,6 +162,29 @@ def test_backend_pauses_and_resumes_on_the_same_thread(client, jira, monkeypatch
     assert synced == [("jira",)]  # the new ticket is indexed right away
 
 
+def test_two_confirmations_at_once_create_one_ticket(client, jira, monkeypatch):
+    monkeypatch.setattr(server, "safe_sync", lambda sources=None: None)
+    thread = str(uuid.uuid4())
+    _events(client, _body("Create a ticket: add audit log", thread))
+    confirm = _body("", thread, resume={"approved": True})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = list(pool.map(lambda body: _events(client, body), [confirm, confirm]))
+    assert sorted(run[-1]["type"] for run in runs) == ["RUN_ERROR", "RUN_FINISHED"]
+    assert len(_created(jira)) == 1
+
+
+def test_resumed_turn_keeps_the_original_question_on_its_trace(client, monkeypatch):
+    monkeypatch.setattr(server, "safe_sync", lambda sources=None: None)
+    questions: list[str] = []
+    monkeypatch.setattr(
+        server, "finalize_trace", lambda props, result, query, **kw: questions.append(query)
+    )
+    thread, question = str(uuid.uuid4()), "Create a ticket: add audit log"
+    _events(client, _body(question, thread))
+    _events(client, _body("", thread, resume={"approved": True}))
+    assert questions == [question, question]
+
+
 def test_resume_without_pending_action_is_an_error(client):
     events = _events(client, _body("", str(uuid.uuid4()), resume={"approved": True}))
     assert events[-1]["type"] == "RUN_ERROR" and events[-1]["code"] == "NOTHING_TO_RESUME"
@@ -171,21 +199,38 @@ def test_admin_upload_and_sources(client, tmp_path):
             "/admin/upload",
             files=[("files", ("wifi.docx", w)), ("files", ("old.doc", b))],
             data={"access": "manager"},
+            headers=AUTH,
         )
     report = {item["file"]: item for item in response.json()["files"]}
     assert report["wifi.docx"]["ok"] and report["wifi.docx"]["access"] == "manager"
     assert not report["old.doc"]["ok"]
     saved = get_settings().docs_dir / "manager" / "wifi.docx"
     assert saved.exists()
-    sources = client.get("/admin/sources").json()
+    sources = client.get("/admin/sources", headers=AUTH).json()
     assert sources["atlassian_mode"] == "mock"
     assert any(row["source"] == "docs/manager/wifi.docx" for row in sources["sources"])
     saved.unlink()
-    assert client.post("/admin/upload", files=[], data={"access": "x"}).status_code in (400, 422)
+    empty = client.post("/admin/upload", files=[], data={"access": "x"}, headers=AUTH)
+    assert empty.status_code in (400, 422)
+
+
+def test_unreadable_upload_keeps_the_stored_file(client):
+    def upload(data: bytes) -> dict:
+        files = [("files", ("parking.txt", data))]
+        response = client.post("/admin/upload", files=files, data={"access": "all"}, headers=AUTH)
+        return response.json()["files"][0]
+
+    original = b"Parking: every employee gets one free slot at building B."
+    assert upload(original)["ok"]
+    report = upload(b"   ")
+    assert not report["ok"] and "parking.txt" in report["error"]
+    saved = get_settings().docs_dir / "parking.txt"
+    assert saved.read_bytes() == original
+    saved.unlink()
 
 
 def test_admin_sync(client):
-    data = client.post("/admin/sync").json()
+    data = client.post("/admin/sync", headers=AUTH).json()
     assert data["mode"] == "mock" and data["jira"]["total"] > 0
 
 
@@ -321,6 +366,75 @@ def test_list_my_tickets_needs_no_approval(graph):
     mine = run_query("my tickets", "l2", graph=graph)
     assert mine["pending_action"] is None and mine["action"]["tool"] == "list_tickets"
     assert "DEV-103" in mine["response"] and "DEV-101" not in mine["response"]
+
+
+def test_open_bugs_include_the_ones_in_progress_and_in_review(graph):
+    """The planner answers "Open"; that was read as "To Do" and hid every bug someone works on."""
+    bugs = run_query("Liệt kê các bug đang mở", "l3", graph=graph)
+    assert bugs["action"]["tool"] == "list_tickets"
+    assert "DEV-101" in bugs["response"] and "DEV-104" in bugs["response"]
+    assert "DEV-102" not in bugs["response"]  # a task that is done
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("Open", "open"),
+        ("đang mở", "open"),
+        ("chưa xong", "open"),
+        ("Not Done", "open"),
+        ("To Do", "new"),
+        ("Reopened", "new"),
+        ("In Review", "indeterminate"),
+        ("Done", "done"),
+    ],
+)
+def test_status_filter_of_a_ticket_list(status, expected):
+    assert list_filter(status) == expected
+
+
+@pytest.mark.parametrize(
+    ("query", "language"),
+    [
+        ("Create a ticket: fix the login page", "English"),
+        ("Tạo ticket sửa lỗi login", "Vietnamese"),
+    ],
+)
+def test_ticket_texts_are_written_in_the_language_of_the_request(jira, query, language):
+    prompts: list[str] = []
+
+    class Recording(FakeChatModel):
+        def with_structured_output(self, schema, **kwargs):
+            answer = super().with_structured_output(schema, **kwargs)
+            if "tool" not in schema.model_fields:
+                return answer
+            return RunnableLambda(lambda m: prompts.append(str(m[0].content)) or answer.invoke(m))
+
+    run_query(query, "w1", graph=build_graph(llm=Recording(), atlassian=jira))
+    assert f"Write summary, description and rationale in {language}" in prompts[0]
+
+
+def test_estimate_names_the_work_when_the_plan_has_no_title(jira):
+    class NoTitle(FakeChatModel):
+        def with_structured_output(self, schema, **kwargs):
+            plan = super().with_structured_output(schema, **kwargs)
+            if "tool" not in schema.model_fields:
+                return plan
+            return plan | (lambda p: p.model_copy(update={"summary": ""}))
+
+    graph = build_graph(llm=NoTitle(), atlassian=jira)
+    answer = run_query("Ước lượng effort cho việc thêm SSO", "e1", graph=graph)["response"]
+    assert "SSO" in answer.splitlines()[0] and "“”" not in answer
+
+
+@pytest.mark.llm
+def test_llm_lists_every_open_bug_and_names_the_estimated_work(real_llm, jira):
+    graph = build_graph(llm=real_llm, atlassian=jira)
+    bugs = run_query("Liệt kê các bug đang mở", "o1", graph=graph)["response"]
+    assert "DEV-101" in bugs and "DEV-104" in bugs
+    estimate = run_query("Ước lượng effort cho việc thêm xuất báo cáo PDF", "o2", graph=graph)
+    title, reason = estimate["response"].split("”")[0], estimate["response"].split("points).")[-1]
+    assert "PDF" in title and detect_language(reason) == "vi", estimate["response"]
 
 
 @pytest.mark.parametrize(
